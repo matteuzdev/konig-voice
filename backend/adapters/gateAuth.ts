@@ -5,7 +5,7 @@ import type { StudioUser, UserRole } from '../../shared/types';
  * KONIG Voice — Bravo Labs
  * Provedor de Autenticação, Gate e Sessões em Cloudflare KV (Bearer Token em memória no cliente).
  *
- * TODO(lester-gate): Para plugar o Gate corporativo da Bravo Labs (Cloudflare Access / SSO / JWT),
+ * TODO(integration): Para integrar um provedor externo (Cloudflare Access, SSO ou JWT),
  * implemente GateAuthProvider apontando para EXTERNAL_GATE_INTROSPECT_URL e selecione via GATE_AUTH_PROVIDER.
  */
 

@@ -43,6 +43,7 @@ export interface StudioRepository {
 
   // Invites & Access Requests
   findInviteByCode(code: string): Promise<InviteLicenseRecord | null>;
+  createInviteLicense(invite: InviteLicenseRecord): Promise<InviteLicenseRecord>;
   incrementInviteUsage(inviteId: string): Promise<void>;
   createAccessRequest(req: AccessRequestRecord): Promise<AccessRequestRecord>;
 
@@ -155,6 +156,11 @@ export function createMemoryStudioRepository(): StudioRepository {
     async findInviteByCode(code) {
       const normalized = code.trim().toUpperCase();
       return invites.find((i) => i.code.toUpperCase() === normalized) || null;
+    },
+
+    async createInviteLicense(invite) {
+      invites.unshift({ ...invite, code: invite.code.trim().toUpperCase() });
+      return invite;
     },
 
     async incrementInviteUsage(inviteId) {
@@ -395,6 +401,29 @@ export function createD1StudioRepository(db: CF_D1Database): StudioRepository {
         status: row.status as InviteLicenseRecord['status'],
         expiresAt: row.expires_at ? String(row.expires_at) : null,
       };
+    },
+
+    async createInviteLicense(invite) {
+      await db
+        .prepare(
+          `INSERT INTO invite_licenses (id, code, label, license_type, granted_role, credit_grant, max_uses, used_count, status, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          invite.id,
+          invite.code.trim().toUpperCase(),
+          invite.label,
+          invite.licenseType,
+          invite.grantedRole,
+          invite.creditGrant,
+          invite.maxUses,
+          invite.usedCount,
+          invite.status,
+          invite.expiresAt,
+          new Date().toISOString()
+        )
+        .run();
+      return invite;
     },
 
     async incrementInviteUsage(inviteId) {

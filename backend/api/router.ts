@@ -152,7 +152,6 @@ export async function handleApiRequest(
       gateProvider: env.GATE_AUTH_PROVIDER || 'local_d1_kv',
       runtimeMode: runtime.mode,
       chatterboxConfigured,
-      demoInviteHint: 'KONIG-BRAVO-2026',
     });
   }
 
@@ -291,7 +290,7 @@ export async function handleApiRequest(
     }
     const code = String(body.code || '').trim().toUpperCase();
     const name = String(body.name || '').trim() || 'Operador Convidado';
-    const email = String(body.email || '').trim().toLowerCase() || `convidado.${Date.now()}@bravolabs.local`;
+    const email = String(body.email || '').trim().toLowerCase() || `convidado.${Date.now()}@example.com`;
 
     if (!code) {
       return errorResponse('Informe um código de convite ou licença válido.', 400);
@@ -314,7 +313,7 @@ export async function handleApiRequest(
       workspaceId: DEMO_WORKSPACE_ID,
       workspaceName: `Workspace ${invite.label}`,
       licenseType: invite.licenseType,
-      isDemoSession: code.includes('BRAVO') || code.includes('TEST'),
+      isDemoSession: false,
     };
     const session = await gateAuth.createSession(user);
     const credits = await runtime.repo.getCreditSummary(user.workspaceId);
@@ -334,7 +333,7 @@ export async function handleApiRequest(
     }
     const user: StudioUser = {
       id: 'usr_demo_operador',
-      email: 'demo@bravolabs.local',
+      email: 'demo@example.com',
       name: 'Operador Demonstração',
       role: 'operador',
       workspaceId: DEMO_WORKSPACE_ID,
@@ -437,6 +436,44 @@ export async function handleApiRequest(
   if (method === 'POST' && path === '/api/gate/logout') {
     await gateAuth.revokeBearerToken(request.headers.get('authorization'));
     return jsonResponse({ loggedOut: true });
+  }
+
+  if (method === 'POST' && path === '/api/gate/invites') {
+    if (!hasRoleAccess(user.role, ['admin'])) {
+      return errorResponse('Somente administradores podem emitir códigos de convite/licença.', 403, 'FORBIDDEN');
+    }
+    const body = await readJsonBody<{
+      code?: string;
+      label?: string;
+      licenseType?: 'pessoal' | 'comercial';
+      grantedRole?: 'admin' | 'operador' | 'cliente';
+      creditGrant?: number;
+      maxUses?: number;
+      expiresAt?: string | null;
+    }>(request);
+
+    const code = String(body?.code || '').trim().toUpperCase();
+    if (code.length < 6) {
+      return errorResponse('Defina um código de convite com pelo menos 6 caracteres.', 400);
+    }
+    const existing = await runtime.repo.findInviteByCode(code);
+    if (existing) {
+      return errorResponse('Já existe um convite cadastrado com este código.', 409, 'INVITE_EXISTS');
+    }
+
+    const invite = await runtime.repo.createInviteLicense({
+      id: makeId('inv'),
+      code,
+      label: String(body?.label || 'Convite de Acesso').trim(),
+      licenseType: body?.licenseType || 'comercial',
+      grantedRole: body?.grantedRole || 'operador',
+      creditGrant: Math.max(0, Number(body?.creditGrant ?? 5000)),
+      maxUses: Math.max(1, Number(body?.maxUses ?? 1)),
+      usedCount: 0,
+      status: 'active',
+      expiresAt: body?.expiresAt || null,
+    });
+    return jsonResponse({ invite }, 201);
   }
 
   // --------------------------------------------------------------------------

@@ -1,16 +1,17 @@
 -- ============================================================================
 -- KONIG Voice — Bravo Labs
--- Migration 0002: Seeds de DEMONSTRAÇÃO (opcional — NÃO usar como dados reais)
--- Todos os registros abaixo são fictícios e marcados com is_demo = 1 quando aplicável.
+-- Migration 0002 (OPCIONAL): Dados de demonstração sem credenciais utilizáveis.
+-- NÃO é obrigatório aplicar em produção. Nenhum código de convite ativo é
+-- pré-cadastrado por padrão por segurança.
 -- ============================================================================
 
 INSERT OR IGNORE INTO workspaces (id, name, license_type, status, monthly_credit_limit, created_at)
 VALUES ('ws_bravo_demo', 'Estúdio Demonstração — Bravo Labs', 'comercial', 'active', 25000, '2026-12-01T10:00:00.000Z');
 
-INSERT OR IGNORE INTO invite_licenses (id, code, label, license_type, granted_role, credit_grant, max_uses, used_count, status, expires_at, created_at)
-VALUES
-  ('inv_demo_comercial', 'KONIG-BRAVO-2026', 'Convite Comercial de Demonstração', 'comercial', 'operador', 12000, 100, 1, 'active', '2027-12-31T23:59:59.000Z', '2026-12-01T10:00:00.000Z'),
-  ('inv_demo_pessoal', 'KONIG-STUDIO-TEST', 'Convite Pessoal de Avaliação', 'pessoal', 'cliente', 3000, 50, 0, 'active', '2027-12-31T23:59:59.000Z', '2026-12-01T10:00:00.000Z');
+-- Exemplo comentado para cadastro manual de convite/licença pelo administrador:
+-- Substitua 'DEFINA_SEU_CODIGO_DE_CONVITE' pelo código gerado pela sua operação.
+-- INSERT INTO invite_licenses (id, code, label, license_type, granted_role, credit_grant, max_uses, used_count, status, expires_at, created_at)
+-- VALUES ('inv_custom_1', 'DEFINA_SEU_CODIGO_DE_CONVITE', 'Licença Comercial', 'comercial', 'operador', 10000, 10, 0, 'active', '2027-12-31T23:59:59.000Z', '2026-12-01T10:00:00.000Z');
 
 INSERT OR IGNORE INTO engines (id, code, name, category, license_model, license_scope, adapter_type, capabilities_json, credit_cost_per_unit, unit_label, status, notes)
 VALUES

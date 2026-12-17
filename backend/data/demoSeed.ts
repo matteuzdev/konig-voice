@@ -72,32 +72,11 @@ export interface StoredUserRecord {
   createdAt: string;
 }
 
-export const DEMO_INVITE_LICENSES: InviteLicenseRecord[] = [
-  {
-    id: 'inv_demo_comercial',
-    code: 'KONIG-BRAVO-2026',
-    label: 'Convite Comercial de Demonstração',
-    licenseType: 'comercial',
-    grantedRole: 'operador',
-    creditGrant: 12000,
-    maxUses: 100,
-    usedCount: 1,
-    status: 'active',
-    expiresAt: '2027-12-31T23:59:59.000Z',
-  },
-  {
-    id: 'inv_demo_pessoal',
-    code: 'KONIG-STUDIO-TEST',
-    label: 'Convite Pessoal de Avaliação',
-    licenseType: 'pessoal',
-    grantedRole: 'cliente',
-    creditGrant: 3000,
-    maxUses: 50,
-    usedCount: 0,
-    status: 'active',
-    expiresAt: '2027-12-31T23:59:59.000Z',
-  },
-];
+/**
+ * Nenhum código de convite ativo é distribuído em código-fonte por padrão.
+ * Cadastre seus próprios códigos no Cloudflare D1 (tabela `invite_licenses`) ou via API administrativa.
+ */
+export const DEMO_INVITE_LICENSES: InviteLicenseRecord[] = [];
 
 export const DEMO_ENGINES: VoiceEngine[] = [
   {

@@ -36,18 +36,36 @@ test('protected routes reject unauthenticated callers', async () => {
 
 test('gate invite redemption, job enqueueing (awaiting_integration), and cancel credit refund', async () => {
   const runtime = createPreviewRuntimeContext();
+  const ephemeralCode = 'TEST-INVITE-UNIT-01';
+  await runtime.repo.createInviteLicense({
+    id: 'inv_unit_test',
+    code: ephemeralCode,
+    label: 'Licença de Teste Unitário',
+    licenseType: 'comercial',
+    grantedRole: 'operador',
+    creditGrant: 5000,
+    maxUses: 5,
+    usedCount: 0,
+    status: 'active',
+    expiresAt: null,
+  });
 
   // Invite without consent fails
   const denied = await apiJson(runtime, '/api/gate/invite', {
     method: 'POST',
-    body: { code: 'KONIG-BRAVO-2026', name: 'Teste', responsibleUseAccepted: false },
+    body: { code: ephemeralCode, name: 'Teste', responsibleUseAccepted: false },
   });
   assert.equal(denied.status, 400);
 
   // Valid invite succeeds
   const auth = await apiJson(runtime, '/api/gate/invite', {
     method: 'POST',
-    body: { code: 'KONIG-BRAVO-2026', name: 'Lester', email: 'lester@bravolabs.local', responsibleUseAccepted: true },
+    body: {
+      code: ephemeralCode,
+      name: 'Operador Teste',
+      email: 'operador@example.com',
+      responsibleUseAccepted: true,
+    },
   });
   assert.equal(auth.status, 200);
   assert.ok(auth.data.token);

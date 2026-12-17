@@ -79,7 +79,6 @@ export const apiClient = {
       gateProvider: string;
       runtimeMode: string;
       chatterboxConfigured: boolean;
-      demoInviteHint: string;
     }>('/api/gate/status', { auth: false });
   },
 

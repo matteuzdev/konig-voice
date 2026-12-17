@@ -26,7 +26,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
   const [submitting, setSubmitting] = useState(false);
 
   // Invite form
-  const [inviteCode, setInviteCode] = useState('KONIG-BRAVO-2026');
+  const [inviteCode, setInviteCode] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
 
@@ -81,7 +81,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
       const session = await apiClient.redeemInvite({
         code: inviteCode,
         name: inviteName || 'Operador Licenciado',
-        email: inviteEmail || 'operador@bravolabs.local',
+        email: inviteEmail || 'operador@example.com',
         responsibleUseAccepted: responsibleAccepted,
       });
       onAuthenticated(session);
@@ -289,11 +289,11 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                   type="text"
                   value={inviteCode}
                   onChange={(e) => setInviteCode(e.target.value)}
-                  placeholder="Ex.: KONIG-BRAVO-2026"
+                  placeholder="Digite seu código de convite ou licença"
                   className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] font-mono text-sm text-[#EDF1F7]"
                 />
                 <p className="text-[11px] text-[#6E7C91]">
-                  Códigos demo disponíveis: <span className="font-mono text-[#B8C2D1]">KONIG-BRAVO-2026</span> (comercial) ou <span className="font-mono text-[#B8C2D1]">KONIG-STUDIO-TEST</span> (pessoal).
+                  Códigos de convite são emitidos pelo administrador no Cloudflare D1. Para explorar sem código, utilize o atalho de demonstração rápida ao lado.
                 </p>
               </div>
 
@@ -384,7 +384,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                   required
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="operador@bravolabs.com.br"
+                  placeholder="operador@example.com"
                   className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
                 />
               </div>

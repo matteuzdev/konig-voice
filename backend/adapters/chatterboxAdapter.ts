@@ -130,7 +130,7 @@ export class ChatterboxHttpAdapter implements VoiceEngineAdapter {
         headers.Authorization = `Bearer ${env.CHATTERBOX_API_KEY}`;
       }
 
-      // TODO(lester-gpu): Ajustar o caminho exato (/v1/jobs ou /v1/tts) conforme o container Chatterbox publicado pela Bravo Labs.
+      // TODO(integration): Ajuste o caminho exato (/v1/jobs ou /v1/tts) conforme o serviço HTTP Chatterbox implantado na sua infraestrutura de GPU.
       const res = await fetch(new URL('/v1/jobs', baseUrl).toString(), {
         method: 'POST',
         headers,
