@@ -1,10 +1,14 @@
 import type {
+  AdminUserSummary,
+  AuditEntry,
   AuthSessionResponse,
   CreditLedgerEntry,
   CreditSummary,
   DashboardSummary,
+  InviteSummary,
   JobPriority,
   ModuleId,
+  SessionSummary,
   SignedUploadTicket,
   StudioJob,
   StudioProject,
@@ -115,12 +119,7 @@ export const apiClient = {
     });
   },
 
-  login(payload: {
-    email: string;
-    password: string;
-    adminCode?: string;
-    responsibleUseAccepted: boolean;
-  }) {
+  login(payload: { email: string; password: string; responsibleUseAccepted: boolean }) {
     return requestJson<AuthSessionResponse>('/api/gate/login', {
       method: 'POST',
       body: payload,
@@ -284,6 +283,84 @@ export const apiClient = {
 
   getEngines() {
     return requestJson<{ engines: VoiceEngine[]; credits: CreditSummary }>('/api/engines');
+  },
+
+  // ---- Seção superadmin (dono): back barra quem não é superadmin (403) ----
+  getSuperadminOverview() {
+    return requestJson<{
+      users: AdminUserSummary[];
+      usersByRole: Record<string, number>;
+      invites: InviteSummary[];
+      jobsByStatus: Record<string, number>;
+      recentJobs: StudioJob[];
+      credits: CreditSummary;
+      ledger: CreditLedgerEntry[];
+      engines: VoiceEngine[];
+      sessions: SessionSummary[];
+      audit: AuditEntry[];
+      health: {
+        runtimeMode: string;
+        repositoryMode: string;
+        gateProvider: string;
+        chatterboxConfigured: boolean;
+        jobsKillSwitch: boolean;
+        bootstrapClosed: boolean;
+        bindings: { d1: boolean; sessionKv: boolean; r2: boolean; queue: boolean };
+      };
+    }>('/api/superadmin/overview');
+  },
+
+  createInvite(payload: {
+    code: string;
+    label: string;
+    grantedRole: 'admin' | 'operador' | 'cliente';
+    licenseType?: 'pessoal' | 'comercial';
+    creditGrant?: number;
+    maxUses?: number;
+    expiresAt?: string | null;
+  }) {
+    return requestJson<{ invite: InviteSummary }>('/api/gate/invites', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  updateSuperadminUser(
+    userId: string,
+    payload: { role?: 'admin' | 'operador' | 'cliente'; status?: 'active' | 'suspended' }
+  ) {
+    return requestJson<{ user: AdminUserSummary | null; revokedSessions: number }>(
+      `/api/superadmin/users/${encodeURIComponent(userId)}`,
+      { method: 'PATCH', body: payload }
+    );
+  },
+
+  revokeSuperadminInvite(inviteId: string) {
+    return requestJson<{ revoked: boolean }>(
+      `/api/superadmin/invites/${encodeURIComponent(inviteId)}/revoke`,
+      { method: 'POST' }
+    );
+  },
+
+  revokeSuperadminSession(payload: { sessionKey?: string; userId?: string }) {
+    return requestJson<{ revoked: number }>('/api/superadmin/sessions/revoke', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  adjustSuperadminCredits(payload: { amount: number; reason: string }) {
+    return requestJson<{ entry: CreditLedgerEntry; credits: CreditSummary }>(
+      '/api/superadmin/credits/adjust',
+      { method: 'POST', body: payload }
+    );
+  },
+
+  setJobsKillSwitch(payload: { enabled: boolean; cancelActive?: boolean }) {
+    return requestJson<{ jobsKillSwitch: boolean; canceled: number; refunded: number }>(
+      '/api/superadmin/jobs/kill-switch',
+      { method: 'POST', body: payload }
+    );
   },
 
   getCreditLedger() {

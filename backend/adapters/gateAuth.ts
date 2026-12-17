@@ -14,10 +14,22 @@ export interface StoredSession {
   expiresAt: string;
 }
 
+export interface SessionIndexEntry {
+  sessionKey: string; // hash do token (nunca o token em si)
+  userId: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+  expiresAt: string;
+}
+
 export interface GateAuthProvider {
   createSession(user: StudioUser): Promise<{ token: string; expiresAt: string }>;
   verifyBearerToken(authHeader: string | null): Promise<StoredSession | null>;
   revokeBearerToken(authHeader: string | null): Promise<void>;
+  listSessions(): Promise<SessionIndexEntry[]>;
+  revokeSessionByKey(sessionKey: string): Promise<boolean>;
+  revokeUserSessions(userId: string): Promise<number>;
 }
 
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 horas
@@ -89,7 +101,33 @@ async function hashSessionToken(rawToken: string, secret?: string): Promise<stri
   return toHex(new Uint8Array(digest));
 }
 
+const SESSION_INDEX_KEY = 'sessions:index';
+const SESSION_INDEX_MAX = 200;
+
 export function createKVGateAuthProvider(kv: CF_KVNamespace, env: CloudflareEnv): GateAuthProvider {
+  async function readIndex(): Promise<SessionIndexEntry[]> {
+    try {
+      const raw = await kv.get(SESSION_INDEX_KEY, 'text');
+      if (typeof raw !== 'string') return [];
+      const parsed = JSON.parse(raw) as SessionIndexEntry[];
+      const now = Date.now();
+      return Array.isArray(parsed)
+        ? parsed.filter((e) => new Date(e.expiresAt).getTime() > now)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+  async function writeIndex(entries: SessionIndexEntry[]): Promise<void> {
+    try {
+      await kv.put(SESSION_INDEX_KEY, JSON.stringify(entries.slice(-SESSION_INDEX_MAX)), {
+        expirationTtl: SESSION_TTL_SECONDS,
+      });
+    } catch {
+      // Índice é para o superadmin revogar; falha aqui não derruba o login.
+    }
+  }
+
   return {
     async createSession(user: StudioUser) {
       const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -100,6 +138,16 @@ export function createKVGateAuthProvider(kv: CF_KVNamespace, env: CloudflareEnv)
       await kv.put(`session:${tokenHash}`, JSON.stringify(record), {
         expirationTtl: SESSION_TTL_SECONDS,
       });
+      const index = await readIndex();
+      index.push({
+        sessionKey: tokenHash,
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+        createdAt: new Date().toISOString(),
+        expiresAt,
+      });
+      await writeIndex(index);
       return { token, expiresAt };
     },
 
@@ -128,12 +176,50 @@ export function createKVGateAuthProvider(kv: CF_KVNamespace, env: CloudflareEnv)
       if (!token) return;
       const tokenHash = await hashSessionToken(token, env.SESSION_SECRET);
       await kv.delete(`session:${tokenHash}`);
+      const index = await readIndex();
+      await writeIndex(index.filter((e) => e.sessionKey !== tokenHash));
+    },
+
+    async listSessions() {
+      return (await readIndex()).slice().reverse();
+    },
+
+    async revokeSessionByKey(sessionKey: string) {
+      const index = await readIndex();
+      const found = index.some((e) => e.sessionKey === sessionKey);
+      await kv.delete(`session:${sessionKey}`);
+      await writeIndex(index.filter((e) => e.sessionKey !== sessionKey));
+      return found;
+    },
+
+    async revokeUserSessions(userId: string) {
+      const index = await readIndex();
+      const targets = index.filter((e) => e.userId === userId);
+      for (const t of targets) {
+        await kv.delete(`session:${t.sessionKey}`);
+      }
+      await writeIndex(index.filter((e) => e.userId !== userId));
+      return targets.length;
     },
   };
 }
 
+const ROLE_RANK: Record<UserRole, number> = {
+  superadmin: 4,
+  admin: 3,
+  operador: 2,
+  cliente: 1,
+};
+
+/**
+ * Hierarquia de papéis (Sova/ASVS): superadmin acessa tudo; admin acessa o
+ * que é de admin/operador/cliente; ninguém abaixo acessa rota de cima.
+ * Rota só-superadmin = hasRoleAccess(role, ['superadmin']).
+ */
 export function hasRoleAccess(userRole: UserRole, allowedRoles: UserRole[]): boolean {
-  return allowedRoles.includes(userRole);
+  if (allowedRoles.includes(userRole)) return true;
+  const minRank = Math.min(...allowedRoles.map((r) => ROLE_RANK[r]));
+  return ROLE_RANK[userRole] > minRank;
 }
 
 export function createInMemoryKVNamespace(): CF_KVNamespace {

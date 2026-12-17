@@ -64,7 +64,7 @@ export interface StoredUserRecord {
   email: string;
   name: string;
   passwordHash: string;
-  role: 'admin' | 'operador' | 'cliente';
+  role: 'superadmin' | 'admin' | 'operador' | 'cliente';
   workspaceId: string;
   workspaceName: string;
   licenseType: 'pessoal' | 'comercial';

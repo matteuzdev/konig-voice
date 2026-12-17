@@ -13,6 +13,7 @@ import {
   Menu,
   Mic,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   UserRound,
@@ -43,6 +44,8 @@ export const STUDIO_MODULES: NavModuleItem[] = [
   { id: 'engines-licenses', label: 'Motores e licenças', shortDesc: 'Chatterbox MIT e créditos', group: 'operacao', icon: Cpu },
   { id: 'audio-tools', label: 'Ferramentas', shortDesc: 'Loudness, ruído e DSP', group: 'operacao', icon: Wrench },
   { id: 'access-gate', label: 'Gate de acesso', shortDesc: 'Login, convite e uso', group: 'operacao', icon: KeyRound },
+  // Visível só para o superadmin (dono); o back também barra (403) quem não é.
+  { id: 'superadmin', label: 'Superadmin', shortDesc: 'Convites, papéis, auditoria e saúde', group: 'operacao', icon: ShieldCheck },
 ];
 
 interface StudioLayoutProps {
@@ -111,7 +114,9 @@ export const StudioLayout: React.FC<StudioLayoutProps> = ({
           <div key={grp.key}>
             <p className="px-3 mb-2 text-xs font-medium text-[#6E7C91]">{grp.label}</p>
             <ul className="space-y-1">
-              {STUDIO_MODULES.filter((m) => m.group === grp.key).map((item) => {
+              {STUDIO_MODULES.filter(
+                (m) => m.group === grp.key && (m.id !== 'superadmin' || user.role === 'superadmin')
+              ).map((item) => {
                 const Icon = item.icon;
                 const isActive = activeModule === item.id;
                 return (
@@ -144,7 +149,9 @@ export const StudioLayout: React.FC<StudioLayoutProps> = ({
   };
 
   const roleLabel =
-    user.role === 'admin'
+    user.role === 'superadmin'
+      ? 'Superadministrador'
+      : user.role === 'admin'
       ? 'Administrador'
       : user.role === 'operador'
       ? 'Operador'

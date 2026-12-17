@@ -25,6 +25,7 @@ import { VoiceGalleryModule } from './modules/voice-gallery/VoiceGalleryModule';
 import { ProjectsQueueModule } from './modules/projects-queue/ProjectsQueueModule';
 import { EnginesLicensesModule } from './modules/engines-licenses/EnginesLicensesModule';
 import { AudioToolsModule } from './modules/audio-tools/AudioToolsModule';
+import { SuperadminModule } from './modules/superadmin/SuperadminModule';
 
 const DEFAULT_CREDITS: CreditSummary = {
   balance: 0,
@@ -263,6 +264,10 @@ export default function App() {
 
           {activeModule === 'audio-tools' && (
             <AudioToolsModule onNotify={notify} onDataChanged={loadWorkspaceData} />
+          )}
+
+          {activeModule === 'superadmin' && user.role === 'superadmin' && (
+            <SuperadminModule user={user} onNotify={notify} onDataChanged={loadWorkspaceData} />
           )}
         </StudioLayout>
       )}

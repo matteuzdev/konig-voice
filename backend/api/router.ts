@@ -13,6 +13,7 @@ import type {
   StudioProject,
   StudioUser,
   TranscriptionSegment,
+  UserRole,
   VoiceConsentRecord,
   VoiceProfile,
 } from '../../shared/types';
@@ -143,6 +144,40 @@ async function gateRateLimited(
   return false;
 }
 
+// Auditoria de acesso (Sova/ASVS): registra quem fez o quê. Melhor esforço:
+// falha de auditoria nunca derruba login/ação, mas toda ação sensível tenta gravar.
+async function audit(
+  runtime: RuntimeContext,
+  actor: { id: string; email: string },
+  action: string,
+  target: string,
+  detail: string
+): Promise<void> {
+  try {
+    await runtime.repo.appendAudit({
+      id: makeId('aud'),
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action,
+      target,
+      detail,
+      createdAt: new Date().toISOString(),
+    });
+  } catch {
+    // segue sem auditar
+  }
+}
+
+const JOBS_KILL_SWITCH_KEY = 'superadmin:jobs_kill_switch';
+
+async function jobsKillSwitchOn(kv: CF_KVNamespace): Promise<boolean> {
+  try {
+    return (await kv.get(JOBS_KILL_SWITCH_KEY)) === 'on';
+  } catch {
+    return false;
+  }
+}
+
 export async function handleApiRequest(
   request: Request,
   env: CloudflareEnv,
@@ -170,13 +205,13 @@ export async function handleApiRequest(
   }
 
   if (method === 'GET' && path === '/api/gate/status') {
-    const adminCount = await runtime.repo.countAdmins();
+    const adminCount = await runtime.repo.countSuperadmins();
     const envPasscodeConfigured = Boolean(env.ADMIN_BOOTSTRAP_PASSCODE?.trim());
     return jsonResponse({
       // Sem cadastro público de admin, nunca. 'passcode' = dono definiu
-      // código via secret e ainda não há admin (bootstrap controlado);
-      // 'locked' = sem admin e sem código: ninguém cria admin pela tela;
-      // 'done' = já existe conta, é só entrar.
+      // código via secret e ainda não há superadmin (bootstrap do dono);
+      // 'locked' = sem superadmin e sem código: ninguém cria pela tela;
+      // 'done' = superadmin já existe, bootstrap fechado, é só entrar.
       bootstrapRequired: adminCount === 0 && envPasscodeConfigured,
       bootstrapMode:
         adminCount > 0 ? 'done' : envPasscodeConfigured ? 'passcode' : 'locked',
@@ -186,16 +221,17 @@ export async function handleApiRequest(
     });
   }
 
-  // Bootstrap CONTROLADO do 1º admin: só com o código do dono, definido
-  // fora do código via secret (wrangler secret put ADMIN_BOOTSTRAP_PASSCODE).
-  // Sem código configurado ou com admin existente: fechado. Cadastro
-  // público de admin não existe neste sistema.
+  // Bootstrap CONTROLADO do SUPERADMIN (dono, Hianto): só com o código do
+  // dono, definido fora do código via secret
+  // (wrangler secret put ADMIN_BOOTSTRAP_PASSCODE). Criou o superadmin,
+  // fecha para sempre. Admin depois só por convite do superadmin lá dentro;
+  // admin comum não cria admin e ninguém convida superadmin.
   if (method === 'POST' && path === '/api/gate/bootstrap-admin') {
     const envPasscode = env.ADMIN_BOOTSTRAP_PASSCODE?.trim();
-    const adminCount = await runtime.repo.countAdmins();
-    if (!envPasscode || adminCount > 0) {
+    const superadminCount = await runtime.repo.countSuperadmins();
+    if (!envPasscode || superadminCount > 0) {
       return errorResponse(
-        'Criação de administrador fechada. Admin só pelo dono do sistema ou por convite de um administrador.',
+        'Bootstrap fechado. Admin só por convite do superadmin dentro do sistema.',
         403,
         'BOOTSTRAP_LOCKED'
       );
@@ -217,7 +253,7 @@ export async function handleApiRequest(
       );
     }
     if (!body?.adminCode || body.adminCode.trim() !== envPasscode) {
-      return errorResponse('Código de administrador inválido.', 403, 'ADMIN_CODE_INVALID');
+      return errorResponse('Código do dono inválido.', 403, 'ADMIN_CODE_INVALID');
     }
 
     if (!body?.responsibleUseAccepted) {
@@ -237,7 +273,7 @@ export async function handleApiRequest(
       email,
       name,
       passwordHash,
-      role: 'admin',
+      role: 'superadmin',
       workspaceId: DEMO_WORKSPACE_ID,
       workspaceName: 'Estúdio KONIG Voice — Bravo Labs',
       licenseType: 'comercial',
@@ -249,12 +285,13 @@ export async function handleApiRequest(
       id: userId,
       email,
       name,
-      role: 'admin',
+      role: 'superadmin',
       workspaceId: DEMO_WORKSPACE_ID,
       workspaceName: 'Estúdio KONIG Voice — Bravo Labs',
       licenseType: 'comercial',
       isDemoSession: false,
     };
+    await audit(runtime, user, 'bootstrap.superadmin_created', user.email, 'Superadmin criado via bootstrap do dono; bootstrap fechado.');
     const session = await gateAuth.createSession(user);
     const credits = await runtime.repo.getCreditSummary(user.workspaceId);
     const payload: AuthSessionResponse = {
@@ -270,7 +307,6 @@ export async function handleApiRequest(
     const body = await readJsonBody<{
       email?: string;
       password?: string;
-      adminCode?: string;
       responsibleUseAccepted?: boolean;
     }>(request);
 
@@ -279,8 +315,7 @@ export async function handleApiRequest(
     }
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
-    const adminCode = String(body.adminCode || '').trim();
-    if (!email || (!password && !adminCode)) {
+    if (!email || !password) {
       return errorResponse('Informe e-mail e senha cadastrados.', 400);
     }
     if (await gateRateLimited(runtime.kv, request, 'login', email)) {
@@ -291,34 +326,20 @@ export async function handleApiRequest(
       );
     }
 
-    // Código de administrador: campo claro na tela, valor só via secret
-    // (wrangler secret put ADMIN_BOOTSTRAP_PASSCODE). Compat: aceitar o
-    // código também no campo senha, como antes do upgrade.
-    const envPasscode = env.ADMIN_BOOTSTRAP_PASSCODE?.trim();
-    if (envPasscode && (adminCode === envPasscode || password === envPasscode)) {
-      const user: StudioUser = {
-        id: 'usr_env_admin',
-        email,
-        name: 'Administrador KONIG',
-        role: 'admin',
-        workspaceId: DEMO_WORKSPACE_ID,
-        workspaceName: 'Estúdio KONIG Voice — Bravo Labs',
-        licenseType: 'comercial',
-        isDemoSession: false,
-      };
-      const session = await gateAuth.createSession(user);
-      const credits = await runtime.repo.getCreditSummary(user.workspaceId);
-      return jsonResponse({ token: session.token, expiresAt: session.expiresAt, user, credits });
-    }
-
+    // Sova/ASVS: o código do dono (ADMIN_BOOTSTRAP_PASSCODE) serve SÓ para o
+    // bootstrap inicial do superadmin. Ele não é login, não cria sessão e
+    // não vira admin depois que o superadmin existe. Login é e-mail+senha.
     const existing = await runtime.repo.findUserByEmail(email);
     if (!existing || existing.status !== 'active') {
+      await audit(runtime, { id: 'anon', email }, 'login.failed', email, 'Conta inexistente ou sem acesso ativo.');
       return errorResponse('Credenciais inválidas ou conta sem acesso ativo.', 401, 'INVALID_CREDENTIALS');
     }
     const valid = await verifyPassword(password, existing.passwordHash);
     if (!valid) {
+      await audit(runtime, { id: existing.id, email }, 'login.failed', email, 'Senha inválida.');
       return errorResponse('Credenciais inválidas ou conta sem acesso ativo.', 401, 'INVALID_CREDENTIALS');
     }
+    await audit(runtime, { id: existing.id, email }, 'login.success', email, `Login com papel ${existing.role}.`);
 
     const user: StudioUser = {
       id: existing.id,
@@ -385,6 +406,11 @@ export async function handleApiRequest(
     if (invite.expiresAt && new Date(invite.expiresAt).getTime() < Date.now()) {
       return errorResponse('Este código de convite expirou.', 410, 'INVITE_EXPIRED');
     }
+    if ((invite.grantedRole as string) === 'superadmin') {
+      // Defesa em profundidade: convite jamais concede superadmin.
+      await audit(runtime, { id: 'anon', email }, 'invite.superadmin_blocked', code, 'Convite tentou conceder superadmin e foi barrado.');
+      return errorResponse('Este convite não pode conceder esse papel.', 403, 'FORBIDDEN_ROLE');
+    }
 
     const inviteUserId = makeId('usr');
     await runtime.repo.createUser({
@@ -400,6 +426,13 @@ export async function handleApiRequest(
       createdAt: new Date().toISOString(),
     });
     await runtime.repo.incrementInviteUsage(invite.id);
+    await audit(
+      runtime,
+      { id: inviteUserId, email },
+      'invite.redeemed',
+      code,
+      `Conta criada por convite com papel ${invite.grantedRole}.`
+    );
     const user: StudioUser = {
       id: inviteUserId,
       email,
@@ -541,11 +574,22 @@ export async function handleApiRequest(
       code?: string;
       label?: string;
       licenseType?: 'pessoal' | 'comercial';
-      grantedRole?: 'admin' | 'operador' | 'cliente';
+      grantedRole?: string;
       creditGrant?: number;
       maxUses?: number;
       expiresAt?: string | null;
     }>(request);
+
+    // Regra do dono: cadastro de admin só por convite do SUPERADMIN lá dentro.
+    // Admin comum convida operador/cliente; ninguém convida superadmin.
+    const grantedRole = (body?.grantedRole || 'operador') as UserRole;
+    if (!['admin', 'operador', 'cliente'].includes(grantedRole)) {
+      return errorResponse('Papel de convite inválido. Superadmin não se convida.', 400, 'FORBIDDEN_ROLE');
+    }
+    if (grantedRole === 'admin' && user.role !== 'superadmin') {
+      await audit(runtime, user, 'invite.admin_denied', user.email, 'Admin comum tentou convidar admin e foi barrado.');
+      return errorResponse('Somente o superadmin pode convidar um administrador.', 403, 'SUPERADMIN_ONLY');
+    }
 
     const code = String(body?.code || '').trim().toUpperCase();
     if (code.length < 6) {
@@ -561,14 +605,224 @@ export async function handleApiRequest(
       code,
       label: String(body?.label || 'Convite de Acesso').trim(),
       licenseType: body?.licenseType || 'comercial',
-      grantedRole: body?.grantedRole || 'operador',
+      grantedRole: grantedRole as 'admin' | 'operador' | 'cliente',
       creditGrant: Math.max(0, Number(body?.creditGrant ?? 5000)),
       maxUses: Math.max(1, Number(body?.maxUses ?? 1)),
       usedCount: 0,
       status: 'active',
       expiresAt: body?.expiresAt || null,
     });
+    await audit(runtime, user, 'invite.created', invite.code, `Convite criado com papel ${grantedRole} por ${user.role}.`);
     return jsonResponse({ invite }, 201);
+  }
+
+  // --------------------------------------------------------------------------
+  // 2b. Seção SUPERADMIN (dono) — só papel superadmin, tudo auditado.
+  // Convite de admin, usuários/papéis, convites, auditoria, sessões/revogar,
+  // créditos/ledger, motores/licenças, kill-switch de jobs e saúde.
+  // --------------------------------------------------------------------------
+  if (path.startsWith('/api/superadmin')) {
+    if (user.role !== 'superadmin') {
+      await audit(runtime, user, 'superadmin.denied', path, `Papel ${user.role} tentou acessar a seção superadmin.`);
+      return errorResponse('Seção exclusiva do superadmin.', 403, 'SUPERADMIN_ONLY');
+    }
+
+    const publicUser = (u: Awaited<ReturnType<typeof runtime.repo.listUsers>>[number]) => ({
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      role: u.role,
+      status: u.status,
+      workspaceId: u.workspaceId,
+      workspaceName: u.workspaceName,
+      licenseType: u.licenseType,
+      createdAt: u.createdAt,
+    });
+
+    if (method === 'GET' && path === '/api/superadmin/overview') {
+      const [users, invites, jobs, credits, ledger, engines, sessions, auditLog, killSwitch] =
+        await Promise.all([
+          runtime.repo.listUsers(),
+          runtime.repo.listInvites(),
+          runtime.repo.listAllJobs(200),
+          runtime.repo.getCreditSummary(user.workspaceId),
+          runtime.repo.listCreditLedger(user.workspaceId),
+          runtime.repo.listEngines(),
+          gateAuth.listSessions(),
+          runtime.repo.listAudit(50),
+          jobsKillSwitchOn(runtime.kv),
+        ]);
+      const countBy = <T extends string>(items: T[]) =>
+        items.reduce<Record<string, number>>((acc, k) => ({ ...acc, [k]: (acc[k] || 0) + 1 }), {});
+      return jsonResponse({
+        users: users.map(publicUser),
+        usersByRole: countBy(users.map((u) => u.role)),
+        invites,
+        jobsByStatus: countBy(jobs.map((j) => j.status)),
+        recentJobs: jobs.slice(0, 20),
+        credits,
+        ledger: ledger.slice(0, 50),
+        engines: engines.map((eng) => ({
+          ...eng,
+          endpointConfigured: eng.code === 'chatterbox-mit-http' ? chatterboxConfigured : false,
+          status: eng.code === 'chatterbox-mit-http' && chatterboxConfigured ? 'ready' : eng.status,
+        })),
+        sessions,
+        audit: auditLog,
+        health: {
+          runtimeMode: runtime.mode,
+          repositoryMode: runtime.repo.mode,
+          gateProvider: env.GATE_AUTH_PROVIDER || 'local_d1_kv',
+          chatterboxConfigured,
+          jobsKillSwitch: killSwitch,
+          bootstrapClosed: (await runtime.repo.countSuperadmins()) > 0,
+          bindings: {
+            d1: Boolean(env.DB),
+            sessionKv: Boolean(env.SESSION_KV),
+            r2: Boolean(env.AUDIO_BUCKET),
+            queue: Boolean(env.VOICE_JOBS_QUEUE),
+          },
+        },
+      });
+    }
+
+    const userPatchMatch = path.match(/^\/api\/superadmin\/users\/([^/]+)$/);
+    if (method === 'PATCH' && userPatchMatch) {
+      const targetId = decodeURIComponent(userPatchMatch[1]);
+      const body = await readJsonBody<{ role?: string; status?: string }>(request);
+      const users = await runtime.repo.listUsers();
+      const target = users.find((u) => u.id === targetId);
+      if (!target) return errorResponse('Usuário não encontrado.', 404, 'NOT_FOUND');
+      if (target.role === 'superadmin') {
+        return errorResponse('O superadmin não pode ser alterado por esta tela.', 403, 'SUPERADMIN_IMMUTABLE');
+      }
+      if (target.id === user.id) {
+        return errorResponse('Você não pode alterar o próprio acesso.', 403, 'SELF_CHANGE_DENIED');
+      }
+      const patch: { role?: 'admin' | 'operador' | 'cliente'; status?: 'active' | 'suspended' } = {};
+      if (body?.role !== undefined) {
+        if (!['admin', 'operador', 'cliente'].includes(body.role)) {
+          return errorResponse('Papel inválido. Superadmin não se concede por tela.', 400, 'FORBIDDEN_ROLE');
+        }
+        patch.role = body.role as 'admin' | 'operador' | 'cliente';
+      }
+      if (body?.status !== undefined) {
+        if (!['active', 'suspended'].includes(body.status)) {
+          return errorResponse('Status inválido. Use active ou suspended.', 400);
+        }
+        patch.status = body.status as 'active' | 'suspended';
+      }
+      if (!patch.role && !patch.status) {
+        return errorResponse('Nada para alterar: informe papel e/ou status.', 400);
+      }
+      const updated = await runtime.repo.updateUserAccess(targetId, patch);
+      let revokedSessions = 0;
+      if (patch.status === 'suspended' || patch.role) {
+        // Mudou papel ou suspendeu: sessões antigas morrem (ASVS).
+        revokedSessions = await gateAuth.revokeUserSessions(targetId);
+      }
+      await audit(
+        runtime,
+        user,
+        'superadmin.user_updated',
+        target.email,
+        `Papel ${target.role} -> ${patch.role || target.role}; status ${target.status} -> ${patch.status || target.status}; sessões revogadas: ${revokedSessions}.`
+      );
+      return jsonResponse({ user: updated ? publicUser(updated) : null, revokedSessions });
+    }
+
+    const inviteRevokeMatch = path.match(/^\/api\/superadmin\/invites\/([^/]+)\/revoke$/);
+    if (method === 'POST' && inviteRevokeMatch) {
+      const inviteId = decodeURIComponent(inviteRevokeMatch[1]);
+      const ok = await runtime.repo.revokeInvite(inviteId);
+      if (!ok) return errorResponse('Convite não encontrado.', 404, 'NOT_FOUND');
+      await audit(runtime, user, 'superadmin.invite_revoked', inviteId, 'Convite revogado pelo superadmin.');
+      return jsonResponse({ revoked: true });
+    }
+
+    if (method === 'POST' && path === '/api/superadmin/sessions/revoke') {
+      const body = await readJsonBody<{ sessionKey?: string; userId?: string }>(request);
+      if (body?.sessionKey) {
+        const ok = await gateAuth.revokeSessionByKey(String(body.sessionKey));
+        await audit(runtime, user, 'superadmin.session_revoked', String(body.sessionKey).slice(0, 12), 'Sessão revogada pelo superadmin.');
+        return jsonResponse({ revoked: ok ? 1 : 0 });
+      }
+      if (body?.userId) {
+        if (body.userId === user.id) {
+          return errorResponse('Use Sair para encerrar a própria sessão.', 400, 'SELF_CHANGE_DENIED');
+        }
+        const revoked = await gateAuth.revokeUserSessions(String(body.userId));
+        await audit(runtime, user, 'superadmin.user_sessions_revoked', String(body.userId), `${revoked} sessão(ões) revogada(s).`);
+        return jsonResponse({ revoked });
+      }
+      return errorResponse('Informe sessionKey ou userId.', 400);
+    }
+
+    if (method === 'POST' && path === '/api/superadmin/credits/adjust') {
+      const body = await readJsonBody<{ amount?: number; reason?: string }>(request);
+      const amount = Math.trunc(Number(body?.amount || 0));
+      const reason = String(body?.reason || '').trim();
+      if (!amount || Math.abs(amount) > 100000) {
+        return errorResponse('Informe um ajuste entre -100000 e 100000 créditos (≠ 0).', 400);
+      }
+      if (reason.length < 4) {
+        return errorResponse('Informe o motivo do ajuste (vai para o ledger e auditoria).', 400);
+      }
+      const entry = await runtime.repo.appendLedgerEntry({
+        id: makeId('led'),
+        workspaceId: user.workspaceId,
+        jobId: null,
+        entryType: amount > 0 ? 'grant' : 'debit',
+        amount,
+        reason: `Ajuste superadmin · ${reason}`,
+        createdAt: new Date().toISOString(),
+      });
+      await audit(runtime, user, 'superadmin.credits_adjusted', user.workspaceId, `Ajuste de ${amount} créditos: ${reason}`);
+      const credits = await runtime.repo.getCreditSummary(user.workspaceId);
+      return jsonResponse({ entry, credits });
+    }
+
+    if (method === 'POST' && path === '/api/superadmin/jobs/kill-switch') {
+      const body = await readJsonBody<{ enabled?: boolean; cancelActive?: boolean }>(request);
+      const enabled = Boolean(body?.enabled);
+      await runtime.kv.put(JOBS_KILL_SWITCH_KEY, enabled ? 'on' : 'off');
+      let canceled = 0;
+      let refunded = 0;
+      if (enabled && body?.cancelActive) {
+        const jobs = await runtime.repo.listAllJobs(500);
+        for (const job of jobs.filter((j) => ['queued', 'processing'].includes(j.status))) {
+          await runtime.repo.updateJob(job.workspaceId, job.id, {
+            status: 'canceled',
+            progress: job.progress,
+            creditsReserved: 0,
+            statusMessage: 'Cancelado pelo superadmin (kill-switch).',
+          });
+          if (job.creditsReserved > 0) {
+            refunded += job.creditsReserved;
+            await runtime.repo.appendLedgerEntry({
+              id: makeId('led'),
+              workspaceId: job.workspaceId,
+              jobId: job.id,
+              entryType: 'refund',
+              amount: job.creditsReserved,
+              reason: `Estorno kill-switch · ${job.title}`,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          canceled += 1;
+        }
+      }
+      await audit(
+        runtime,
+        user,
+        enabled ? 'superadmin.kill_switch_on' : 'superadmin.kill_switch_off',
+        'jobs',
+        `Kill-switch ${enabled ? 'LIGADO' : 'desligado'}; jobs cancelados: ${canceled}; créditos estornados: ${refunded}.`
+      );
+      return jsonResponse({ jobsKillSwitch: enabled, canceled, refunded });
+    }
+
+    return errorResponse('Rota superadmin não encontrada.', 404, 'ROUTE_NOT_FOUND');
   }
 
   // --------------------------------------------------------------------------
@@ -667,7 +921,7 @@ export async function handleApiRequest(
   }
 
   if (method === 'POST' && path === '/api/voices') {
-    if (!hasRoleAccess(user.role, ['admin', 'operador', 'cliente'])) {
+    if (!hasRoleAccess(user.role, ['superadmin', 'admin', 'operador', 'cliente'])) {
       return errorResponse('Sem permissão para criar perfis de voz.', 403, 'FORBIDDEN');
     }
     const body = await readJsonBody<{
@@ -826,6 +1080,13 @@ export async function handleApiRequest(
   }
 
   if (method === 'POST' && path === '/api/jobs') {
+    if (await jobsKillSwitchOn(runtime.kv)) {
+      return errorResponse(
+        'Fila pausada pelo superadmin (kill-switch ativo). Nenhum job novo foi enfileirado.',
+        503,
+        'JOBS_KILL_SWITCH'
+      );
+    }
     const body = await readJsonBody<{
       module?: ModuleId;
       title?: string;
@@ -905,7 +1166,7 @@ export async function handleApiRequest(
 
   const jobActionMatch = path.match(/^\/api\/jobs\/([^/]+)\/action$/);
   if (method === 'POST' && jobActionMatch) {
-    if (!hasRoleAccess(user.role, ['admin', 'operador', 'cliente'])) {
+    if (!hasRoleAccess(user.role, ['superadmin', 'admin', 'operador', 'cliente'])) {
       return errorResponse('Acesso negado à gestão da fila.', 403, 'FORBIDDEN');
     }
     const jobId = jobActionMatch[1];

@@ -1,5 +1,6 @@
 import type { CF_D1Database } from '../env';
 import type {
+  AuditEntry,
   CreditLedgerEntry,
   CreditSummary,
   JobStatus,
@@ -38,14 +39,26 @@ export interface StudioRepository {
 
   // Users & Bootstrap
   countAdmins(): Promise<number>;
+  countSuperadmins(): Promise<number>;
   findUserByEmail(email: string): Promise<StoredUserRecord | null>;
   createUser(user: StoredUserRecord): Promise<StoredUserRecord>;
+  listUsers(): Promise<StoredUserRecord[]>;
+  updateUserAccess(
+    userId: string,
+    patch: Partial<Pick<StoredUserRecord, 'role' | 'status'>>
+  ): Promise<StoredUserRecord | null>;
 
   // Invites & Access Requests
   findInviteByCode(code: string): Promise<InviteLicenseRecord | null>;
   createInviteLicense(invite: InviteLicenseRecord): Promise<InviteLicenseRecord>;
   incrementInviteUsage(inviteId: string): Promise<void>;
+  listInvites(): Promise<InviteLicenseRecord[]>;
+  revokeInvite(inviteId: string): Promise<boolean>;
   createAccessRequest(req: AccessRequestRecord): Promise<AccessRequestRecord>;
+
+  // Auditoria de acesso (superadmin)
+  appendAudit(entry: AuditEntry): Promise<void>;
+  listAudit(limit?: number): Promise<AuditEntry[]>;
 
   // Credits & Ledger
   getCreditSummary(workspaceId: string): Promise<CreditSummary>;
@@ -73,6 +86,7 @@ export interface StudioRepository {
 
   // Jobs
   listJobs(workspaceId: string): Promise<StudioJob[]>;
+  listAllJobs(limit?: number): Promise<StudioJob[]>;
   getJob(workspaceId: string, jobId: string): Promise<StudioJob | null>;
   createJob(job: StudioJob): Promise<StudioJob>;
   updateJob(
@@ -118,6 +132,7 @@ export function createMemoryStudioRepository(): StudioRepository {
     segments: t.segments.map((s) => ({ ...s })),
   }));
   const assets: AudioAssetRecord[] = [];
+  const auditLog: AuditEntry[] = [];
 
   function computeSummary(workspaceId: string): CreditSummary {
     const entries = ledger.filter((e) => e.workspaceId === workspaceId);
@@ -140,7 +155,22 @@ export function createMemoryStudioRepository(): StudioRepository {
     mode: 'preview_memory',
 
     async countAdmins() {
-      return users.filter((u) => u.role === 'admin').length;
+      return users.filter((u) => u.role === 'admin' || u.role === 'superadmin').length;
+    },
+
+    async countSuperadmins() {
+      return users.filter((u) => u.role === 'superadmin').length;
+    },
+
+    async listUsers() {
+      return users.map((u) => ({ ...u }));
+    },
+
+    async updateUserAccess(userId, patch) {
+      const idx = users.findIndex((u) => u.id === userId);
+      if (idx === -1) return null;
+      users[idx] = { ...users[idx], ...patch };
+      return { ...users[idx] };
     },
 
     async findUserByEmail(email) {
@@ -173,9 +203,29 @@ export function createMemoryStudioRepository(): StudioRepository {
       }
     },
 
+    async listInvites() {
+      return invites.map((i) => ({ ...i }));
+    },
+
+    async revokeInvite(inviteId) {
+      const inv = invites.find((i) => i.id === inviteId);
+      if (!inv) return false;
+      inv.status = 'revoked';
+      return true;
+    },
+
     async createAccessRequest(req) {
       accessRequests.unshift(req);
       return req;
+    },
+
+    async appendAudit(entry) {
+      auditLog.unshift({ ...entry });
+      if (auditLog.length > 500) auditLog.length = 500;
+    },
+
+    async listAudit(limit = 100) {
+      return auditLog.slice(0, limit).map((e) => ({ ...e }));
     },
 
     async getCreditSummary(workspaceId) {
@@ -254,6 +304,10 @@ export function createMemoryStudioRepository(): StudioRepository {
       return jobs.filter((j) => j.workspaceId === workspaceId || j.workspaceId === DEMO_WORKSPACE_ID);
     },
 
+    async listAllJobs(limit = 200) {
+      return jobs.slice(0, limit).map((j) => ({ ...j, payload: { ...j.payload } }));
+    },
+
     async getJob(workspaceId, jobId) {
       const found = jobs.find(
         (j) => j.id === jobId && (j.workspaceId === workspaceId || j.workspaceId === DEMO_WORKSPACE_ID)
@@ -324,9 +378,63 @@ export function createD1StudioRepository(db: CF_D1Database): StudioRepository {
 
     async countAdmins() {
       const row = await db
-        .prepare("SELECT COUNT(*) as total FROM users WHERE role = 'admin'")
+        .prepare("SELECT COUNT(*) as total FROM users WHERE role IN ('admin', 'superadmin')")
         .first<{ total: number }>();
       return Number(row?.total || 0);
+    },
+
+    async countSuperadmins() {
+      const row = await db
+        .prepare("SELECT COUNT(*) as total FROM users WHERE role = 'superadmin'")
+        .first<{ total: number }>();
+      return Number(row?.total || 0);
+    },
+
+    async listUsers() {
+      const { results } = await db
+        .prepare(
+          `SELECT u.id, u.email, u.name, u.password_hash, u.role, u.status, u.created_at,
+                  w.id AS workspace_id, w.name AS workspace_name, w.license_type
+           FROM users u
+           LEFT JOIN workspace_members wm ON wm.user_id = u.id
+           LEFT JOIN workspaces w ON w.id = wm.workspace_id
+           ORDER BY u.created_at ASC LIMIT 500`
+        )
+        .all<Record<string, unknown>>();
+      return results.map((row) => ({
+        id: String(row.id),
+        email: String(row.email),
+        name: String(row.name),
+        passwordHash: String(row.password_hash),
+        role: row.role as StoredUserRecord['role'],
+        status: row.status as StoredUserRecord['status'],
+        workspaceId: String(row.workspace_id || DEMO_WORKSPACE_ID),
+        workspaceName: String(row.workspace_name || 'Estúdio KONIG Voice — Bravo Labs'),
+        licenseType: (row.license_type as 'pessoal' | 'comercial') || 'comercial',
+        createdAt: String(row.created_at),
+      }));
+    },
+
+    async updateUserAccess(userId, patch) {
+      const now = new Date().toISOString();
+      if (patch.role) {
+        await db
+          .prepare('UPDATE users SET role = ?, updated_at = ? WHERE id = ?')
+          .bind(patch.role, now, userId)
+          .run();
+        await db
+          .prepare('UPDATE workspace_members SET role = ? WHERE user_id = ?')
+          .bind(patch.role, userId)
+          .run();
+      }
+      if (patch.status) {
+        await db
+          .prepare('UPDATE users SET status = ?, updated_at = ? WHERE id = ?')
+          .bind(patch.status, now, userId)
+          .run();
+      }
+      const all = await this.listUsers();
+      return all.find((u) => u.id === userId) || null;
     },
 
     async findUserByEmail(email) {
@@ -438,6 +546,32 @@ export function createD1StudioRepository(db: CF_D1Database): StudioRepository {
         .run();
     },
 
+    async listInvites() {
+      const { results } = await db
+        .prepare('SELECT * FROM invite_licenses ORDER BY created_at DESC LIMIT 500')
+        .all<Record<string, unknown>>();
+      return results.map((row) => ({
+        id: String(row.id),
+        code: String(row.code),
+        label: String(row.label),
+        licenseType: row.license_type as 'pessoal' | 'comercial',
+        grantedRole: row.granted_role as InviteLicenseRecord['grantedRole'],
+        creditGrant: Number(row.credit_grant),
+        maxUses: Number(row.max_uses),
+        usedCount: Number(row.used_count),
+        status: row.status as InviteLicenseRecord['status'],
+        expiresAt: row.expires_at ? String(row.expires_at) : null,
+      }));
+    },
+
+    async revokeInvite(inviteId) {
+      const res = await db
+        .prepare("UPDATE invite_licenses SET status = 'revoked' WHERE id = ?")
+        .bind(inviteId)
+        .run();
+      return Number(res.meta?.changes || 0) > 0;
+    },
+
     async createAccessRequest(req) {
       await db
         .prepare(
@@ -456,6 +590,46 @@ export function createD1StudioRepository(db: CF_D1Database): StudioRepository {
         )
         .run();
       return req;
+    },
+
+    async appendAudit(entry) {
+      // Tabela criada na migration 0003; CREATE IF NOT EXISTS aqui torna a
+      // auditoria resiliente mesmo se o redeploy vier antes da migration.
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS audit_log (
+             id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, actor_email TEXT NOT NULL,
+             action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL,
+             created_at TEXT NOT NULL)`
+        )
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO audit_log (id, actor_id, actor_email, action, target, detail, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(entry.id, entry.actorId, entry.actorEmail, entry.action, entry.target, entry.detail, entry.createdAt)
+        .run();
+    },
+
+    async listAudit(limit = 100) {
+      try {
+        const { results } = await db
+          .prepare('SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?')
+          .bind(Math.max(1, Math.min(500, limit)))
+          .all<Record<string, unknown>>();
+        return results.map((r) => ({
+          id: String(r.id),
+          actorId: String(r.actor_id),
+          actorEmail: String(r.actor_email),
+          action: String(r.action),
+          target: String(r.target),
+          detail: String(r.detail),
+          createdAt: String(r.created_at),
+        }));
+      } catch {
+        return [];
+      }
     },
 
     async getCreditSummary(workspaceId) {
@@ -735,6 +909,30 @@ export function createD1StudioRepository(db: CF_D1Database): StudioRepository {
       const { results } = await db
         .prepare('SELECT * FROM jobs WHERE workspace_id = ? ORDER BY created_at DESC')
         .bind(workspaceId)
+        .all<Record<string, unknown>>();
+      return results.map((r) => ({
+        id: String(r.id),
+        workspaceId: String(r.workspace_id),
+        projectId: r.project_id ? String(r.project_id) : null,
+        module: r.module as StudioJob['module'],
+        title: String(r.title),
+        engineId: String(r.engine_id),
+        status: r.status as JobStatus,
+        priority: r.priority as StudioJob['priority'],
+        progress: Number(r.progress),
+        creditsReserved: Number(r.credits_reserved),
+        payload: JSON.parse(String(r.payload_json)),
+        statusMessage: String(r.status_message),
+        isDemo: Number(r.is_demo) === 1,
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      }));
+    },
+
+    async listAllJobs(limit = 200) {
+      const { results } = await db
+        .prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?')
+        .bind(Math.max(1, Math.min(500, limit)))
         .all<Record<string, unknown>>();
       return results.map((r) => ({
         id: String(r.id),

@@ -125,7 +125,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
     setFormError(null);
     // Aceite cobrado na criação da conta; entrar de novo não trava no checkbox.
     if (bootstrapRequired && !responsibleAccepted) {
-      setFormError('Confirme o aceite de uso responsável da voz para criar a conta administradora.');
+      setFormError('Confirme o aceite de uso responsável da voz para criar a conta do superadmin (dono).');
       return;
     }
     if (bootstrapRequired && loginPassword !== loginPasswordConfirm) {
@@ -145,7 +145,6 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
         : await apiClient.login({
             email: loginEmail,
             password: loginPassword,
-            adminCode: adminCode || undefined,
             responsibleUseAccepted: true,
           });
       setBootstrapRequired(false);
@@ -343,7 +342,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                   className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] font-mono text-sm text-[#EDF1F7]"
                 />
                 <p className="text-[11px] text-[#6E7C91]">
-                  Códigos de convite são emitidos pelo administrador no Cloudflare D1. Para explorar sem código, utilize o atalho de demonstração rápida ao lado.
+                  Códigos de convite são emitidos dentro do sistema; convite de administrador, só pelo superadmin. Para explorar sem código, utilize o atalho de demonstração rápida ao lado.
                 </p>
               </div>
 
@@ -443,19 +442,19 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               {bootstrapRequired && (
                 <div className="rounded-md border border-[#203830] bg-[#0D1916] px-3.5 py-2.5 text-xs text-[#B4E8D7]">
-                  Primeiro acesso do dono: crie a conta administradora com o código de administrador definido no servidor. Não existe cadastro público de admin.
+                  Primeiro acesso do dono: crie a conta do SUPERADMIN com o código do dono definido no servidor. Depois disso o bootstrap fecha; admin só por convite do superadmin lá dentro.
                 </div>
               )}
               {bootstrapMode === 'locked' && (
                 <div className="rounded-md border border-[#203830] bg-[#0D1916] px-3.5 py-2.5 text-xs text-[#B4E8D7]">
-                  Acesso somente para contas existentes. Administrador é criado apenas pelo dono do sistema ou por convite de um administrador.
+                  Acesso somente para contas existentes. Administrador só entra por convite do superadmin; não existe cadastro público de admin.
                 </div>
               )}
 
               {bootstrapRequired && (
                 <div className="space-y-1.5">
                   <label htmlFor="gate-login-name" className="block text-xs font-medium text-[#B8C2D1]">
-                    Nome do administrador
+                    Nome do superadmin (dono)
                   </label>
                   <input
                     id="gate-login-name"
@@ -494,7 +493,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                   <input
                     id="gate-login-password"
                     type={showPassword ? 'text' : 'password'}
-                    required={!adminCode}
+                    required
                     autoComplete={bootstrapRequired ? 'new-password' : 'current-password'}
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
@@ -533,7 +532,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
               {bootstrapMode === 'passcode' && (
                 <div className="space-y-1.5">
                   <label htmlFor="gate-admin-code" className="block text-xs font-medium text-[#B8C2D1]">
-                    Código de administrador (primeiro acesso)
+                    Código do dono (bootstrap do superadmin)
                   </label>
                   <input
                     id="gate-admin-code"
@@ -546,7 +545,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                     className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
                   />
                   <p className="text-[11px] text-[#6E7C91]">
-                    Código definido pelo dono fora do código (secret do servidor). Sem ele, ninguém cria conta administradora.
+                    Código definido pelo dono fora do código (secret do servidor). Serve só para criar o superadmin uma única vez; não é login.
                   </p>
                 </div>
               )}
@@ -577,7 +576,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                 {submitting
                   ? 'Autenticando...'
                   : bootstrapRequired
-                  ? 'Criar conta administradora e entrar'
+                  ? 'Criar superadmin e entrar'
                   : 'Entrar no estúdio'}
               </button>
             </form>
@@ -669,7 +668,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
           <div className="pt-3 border-t border-[#202937] flex items-center gap-2 text-[11px] text-[#6E7C91]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#16E2A8] shrink-0" />
             <span>
-              Sessões verificadas em Cloudflare KV (12h), token guardado só nesta aba e papéis admin, operador e cliente.
+              Sessões verificadas em Cloudflare KV (12h), token guardado só nesta aba e papéis superadmin, admin, operador e cliente.
             </span>
           </div>
         </section>

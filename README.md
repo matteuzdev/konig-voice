@@ -25,7 +25,8 @@
 9. **Projetos e fila** — Visualização de projetos em lista ou quadro, fila de jobs com prioridade, progresso e máquina de estados (`queued`, `processing`, `done`, `failed`, `canceled`, `awaiting_integration`) com ações de pausar, repetir e cancelar (com estorno automático no ledger).
 10. **Motores e licenças** — Cards de adaptadores (com destaque para **Chatterbox — Licença MIT** em GPU externa), escopo de licença (`pessoal` / `comercial`), limites do ciclo, extrato auditável do ledger de créditos e diretrizes de uso responsável.
 11. **Ferramentas** — Conversor de formatos (WAV, MP3, FLAC, OGG), normalização de loudness integrado (`-24` a `-9 LUFS`), atenuação de ruído estacionário, corte automático de silêncios, pitch/velocidade e editor visual com waveform.
-12. **Gate de acesso** — Tela de entrada com login (incluindo bootstrap seguro do primeiro administrador), resgate de código de convite/licença, solicitação de acesso sob consulta, aceite obrigatório de uso responsável da voz e atalho opcional de demonstração rápida.
+12. **Gate de acesso** — Tela de entrada com login e-mail+senha, bootstrap único do **superadmin** (dono) com código em secret, resgate de código de convite/licença, solicitação de acesso sob consulta e aceite obrigatório de uso responsável da voz. Não existe cadastro público de admin.
+13. **Superadmin** *(só o dono)* — Convite de administrador (admin comum não cria admin; ninguém convida superadmin), usuários/papéis, convites, auditoria de acesso, sessões/revogar, créditos/ledger, motores/licenças, kill-switch de jobs e saúde do sistema.
 
 ---
 
@@ -59,7 +60,7 @@ Front-End (Cloudflare Pages)
 
 ### Gate de Licença/Convite, RBAC e Ledger de Créditos
 - **Autenticação isolada (`GateAuthProvider`)**: suporta o provedor padrão em Cloudflare D1 + KV (`local_d1_kv`) com hash `PBKDF2-SHA256` (100.000 iterações) e pode ser estendido para gateways externos (Cloudflare Access, SSO ou JWT) via `GATE_AUTH_PROVIDER`.
-- **RBAC**: papéis `admin`, `operador` e `cliente` verificados no servidor em rotas protegidas (por exemplo, emissão de novos códigos de convite restrita a `admin`).
+- **RBAC**: hierarquia `superadmin` (dono) > `admin` > `operador` > `cliente`, verificada no servidor. Só o superadmin convida/cria admin e acessa `/api/superadmin/*`; admin convida operador/cliente. Ações sensíveis geram auditoria (`audit_log`).
 - **Ledger de créditos**: todas as operações de `grant`, `reserve`, `debit` e `refund` são gravadas de forma sequencial em `credit_ledger`.
 
 ---
@@ -122,7 +123,7 @@ No ambiente local (`server.ts`), a API utiliza adaptadores em memória compatív
 7. **Publique o Worker consumidor de filas**:
    Configure o consumidor apontando para `worker/queue-consumer.ts` com os bindings `DB`, `VOICE_JOBS_QUEUE` e os segredos do adaptador Chatterbox.
 8. **Cadastre seus próprios códigos de convite/licença**:
-   Acesse o Gate com sua conta administradora (via `ADMIN_BOOTSTRAP_PASSCODE` ou bootstrap inicial) e crie convites via `POST /api/gate/invites` ou diretamente no D1 (`invite_licenses`).
+   No primeiro acesso, crie a conta do **superadmin** no Gate com o código do dono (`ADMIN_BOOTSTRAP_PASSCODE`); o bootstrap fecha em seguida e o código não serve como login. Depois, convide administradores na seção **Superadmin** dentro do sistema (ou via `POST /api/gate/invites` autenticado como superadmin).
 
 ---
 
@@ -136,7 +137,7 @@ Consulte [`.env.example`](./.env.example). Nenhum segredo ou credencial real é 
 | `SESSION_SECRET` | Secret (`wrangler secret put`) | Assinatura e derivação de hash de sessões Bearer no KV |
 | `R2_SIGNING_SECRET` | Secret (`wrangler secret put`) | Chave HMAC-SHA256 para URLs assinadas de upload/download no R2 |
 | `R2_SIGNED_URL_TTL_SECONDS` | Variável (`wrangler.toml`) | Tempo de expiração em segundos das URLs assinadas do R2 |
-| `ADMIN_BOOTSTRAP_PASSCODE` | Secret (`wrangler secret put`) | Passcode opcional para acesso administrativo inicial |
+| `ADMIN_BOOTSTRAP_PASSCODE` | Secret (`wrangler secret put`) | Código do dono usado uma única vez para criar o superadmin no bootstrap; não é login |
 | `CHATTERBOX_API_URL` | Variável / Secret | URL HTTPS do serviço externo de GPU Chatterbox (MIT) |
 | `CHATTERBOX_API_KEY` | Secret (`wrangler secret put`) | Token Bearer enviado pelo Worker ao serviço externo de GPU |
 | `CHATTERBOX_TIMEOUT_MS` | Variável (`wrangler.toml`) | Timeout das requisições HTTP para o motor Chatterbox |

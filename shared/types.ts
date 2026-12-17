@@ -15,9 +15,12 @@ export type ModuleId =
   | 'projects-queue'
   | 'engines-licenses'
   | 'audio-tools'
-  | 'access-gate';
+  | 'access-gate'
+  | 'superadmin';
 
-export type UserRole = 'admin' | 'operador' | 'cliente';
+// Hierarquia: superadmin (dono) > admin > operador > cliente.
+// Só o superadmin convida/cria admin; ninguém convida superadmin.
+export type UserRole = 'superadmin' | 'admin' | 'operador' | 'cliente';
 export type LicenseType = 'pessoal' | 'comercial';
 export type JobStatus =
   | 'queued'
@@ -249,6 +252,50 @@ export interface DashboardSummary {
   projectsCount: number;
   runtimeMode: 'cloudflare_edge' | 'preview_memory_bridge';
   chatterboxConfigured: boolean;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  status: 'active' | 'suspended' | 'pending';
+  workspaceId: string;
+  workspaceName: string;
+  licenseType: LicenseType;
+  createdAt: string;
+}
+
+export interface InviteSummary {
+  id: string;
+  code: string;
+  label: string;
+  licenseType: LicenseType;
+  grantedRole: Exclude<UserRole, 'superadmin'>;
+  creditGrant: number;
+  maxUses: number;
+  usedCount: number;
+  status: 'active' | 'exhausted' | 'revoked';
+  expiresAt: string | null;
+}
+
+export interface AuditEntry {
+  id: string;
+  actorId: string;
+  actorEmail: string;
+  action: string;
+  target: string;
+  detail: string;
+  createdAt: string;
+}
+
+export interface SessionSummary {
+  sessionKey: string;
+  userId: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+  expiresAt: string;
 }
 
 export interface VoiceFilterState {

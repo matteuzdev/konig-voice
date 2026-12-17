@@ -39,6 +39,8 @@
 | `worker/queue-consumer.ts` | Consumidor oficial **Cloudflare Queues** para despacho assíncrono ao serviço GPU |
 | `migrations/0001_initial_schema.sql` | Schema SQL relacional completo para Cloudflare D1 |
 | `migrations/0002_seed_demo.sql` | Seed opcional de demonstração (catálogo base de motores, sem convites ativos) |
+| `migrations/0003_superadmin_audit.sql` | Papel `superadmin` (CHECK ampliado em users/workspace_members) + tabela `audit_log` |
+| `src/modules/superadmin/SuperadminModule.tsx` | Seção do dono: convite de admin, usuários/papéis, convites, auditoria, sessões, créditos/ledger, motores, kill-switch e saúde |
 | `server.ts` | Ponte leve local (Express + Vite middleware) usando adaptadores em memória para desenvolvimento |
 | `wrangler.toml` | Configuração de deploy Cloudflare Pages, D1, R2, KV e Queues |
 
@@ -79,7 +81,7 @@
 - **Públicas**:
   - `GET /api/health` — Saúde da API e verificação do adaptador Chatterbox
   - `GET /api/gate/status` — Estado de bootstrap inicial e modo de execução
-  - `POST /api/gate/bootstrap-admin` — Reivindicação única da conta administradora inicial (bloqueada após criação ou se `ADMIN_BOOTSTRAP_PASSCODE` estiver definido)
+  - `POST /api/gate/bootstrap-admin` — Bootstrap único do **superadmin** com o código do dono em secret; fecha para sempre após criar (código não é login)
   - `POST /api/gate/login` — Login com verificação PBKDF2 + aceite obrigatório de uso responsável
   - `POST /api/gate/invite` — Resgate de código de convite/licença cadastrado em `invite_licenses`
   - `POST /api/gate/demo` — Sessão demonstrativa explícita (`isDemoSession: true`)
@@ -87,7 +89,8 @@
   - `PUT /api/storage/object` e `GET /api/storage/object` — Ingestão e leitura no Cloudflare R2 mediante assinatura HMAC válida
 - **Protegidas (`Authorization: Bearer`)**:
   - `GET /api/gate/me`, `POST /api/gate/logout`
-  - `POST /api/gate/invites` *(restrito ao papel `admin`)*
+  - `POST /api/gate/invites` *(admin convida operador/cliente; **só superadmin convida admin**; ninguém convida superadmin)*
+  - `/api/superadmin/*` *(só superadmin, auditado)* — `GET overview`, `PATCH users/:id`, `POST invites/:id/revoke`, `POST sessions/revoke`, `POST credits/adjust`, `POST jobs/kill-switch`
   - `GET /api/dashboard`
   - `POST /api/storage/upload-url`
   - `GET /api/voices`, `POST /api/voices`, `PATCH /api/voices/:id/favorite`
@@ -111,7 +114,7 @@ Definido em [`migrations/0001_initial_schema.sql`](./migrations/0001_initial_sch
 
 ## 6. Gate, Licenças, Créditos e Variáveis de Ambiente
 
-- **Papéis RBAC**: `admin` (gestão completa e emissão de convites), `operador` (produção e fila), `cliente` (consumo e projetos do workspace).
+- **Papéis RBAC**: `superadmin` (dono; convida admin, seção superadmin, auditoria, kill-switch), `admin` (gestão e convite de operador/cliente), `operador` (produção e fila), `cliente` (consumo e projetos do workspace).
 - **Licenças**: escopos `pessoal` e `comercial` aplicados no workspace, nos perfis da galeria e nos adaptadores de motor.
 - **Variáveis de ambiente (somente nomes)**:
   - `APP_URL`, `SESSION_SECRET`, `R2_SIGNING_SECRET`, `R2_SIGNED_URL_TTL_SECONDS`, `ADMIN_BOOTSTRAP_PASSCODE`
