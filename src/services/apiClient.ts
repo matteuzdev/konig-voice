@@ -94,7 +94,7 @@ export const apiClient = {
   getGateStatus() {
     return requestJson<{
       bootstrapRequired: boolean;
-      bootstrapMode: 'open' | 'passcode' | 'done';
+      bootstrapMode: 'locked' | 'passcode' | 'done';
       gateProvider: string;
       runtimeMode: string;
       chatterboxConfigured: boolean;
@@ -105,6 +105,7 @@ export const apiClient = {
     name: string;
     email: string;
     password: string;
+    adminCode: string;
     responsibleUseAccepted: boolean;
   }) {
     return requestJson<AuthSessionResponse>('/api/gate/bootstrap-admin', {

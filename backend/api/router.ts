@@ -173,25 +173,30 @@ export async function handleApiRequest(
     const adminCount = await runtime.repo.countAdmins();
     const envPasscodeConfigured = Boolean(env.ADMIN_BOOTSTRAP_PASSCODE?.trim());
     return jsonResponse({
-      bootstrapRequired: adminCount === 0 && !envPasscodeConfigured,
-      // 'open' = criar admin na 1ª vez; 'passcode' = código de administrador
-      // definido via secret; 'done' = já existe conta, é só entrar.
+      // Sem cadastro público de admin, nunca. 'passcode' = dono definiu
+      // código via secret e ainda não há admin (bootstrap controlado);
+      // 'locked' = sem admin e sem código: ninguém cria admin pela tela;
+      // 'done' = já existe conta, é só entrar.
+      bootstrapRequired: adminCount === 0 && envPasscodeConfigured,
       bootstrapMode:
-        adminCount > 0 ? 'done' : envPasscodeConfigured ? 'passcode' : 'open',
+        adminCount > 0 ? 'done' : envPasscodeConfigured ? 'passcode' : 'locked',
       gateProvider: env.GATE_AUTH_PROVIDER || 'local_d1_kv',
       runtimeMode: runtime.mode,
       chatterboxConfigured,
     });
   }
 
-  // Primeiro acesso seguro para reivindicar senha de admin quando nenhum segredo de env foi configurado
+  // Bootstrap CONTROLADO do 1º admin: só com o código do dono, definido
+  // fora do código via secret (wrangler secret put ADMIN_BOOTSTRAP_PASSCODE).
+  // Sem código configurado ou com admin existente: fechado. Cadastro
+  // público de admin não existe neste sistema.
   if (method === 'POST' && path === '/api/gate/bootstrap-admin') {
-    const envPasscodeConfigured = Boolean(env.ADMIN_BOOTSTRAP_PASSCODE?.trim());
+    const envPasscode = env.ADMIN_BOOTSTRAP_PASSCODE?.trim();
     const adminCount = await runtime.repo.countAdmins();
-    if (envPasscodeConfigured || adminCount > 0) {
+    if (!envPasscode || adminCount > 0) {
       return errorResponse(
-        'Configuração inicial de administrador já concluída ou bloqueada por variável de ambiente.',
-        409,
+        'Criação de administrador fechada. Admin só pelo dono do sistema ou por convite de um administrador.',
+        403,
         'BOOTSTRAP_LOCKED'
       );
     }
@@ -200,8 +205,20 @@ export async function handleApiRequest(
       name?: string;
       email?: string;
       password?: string;
+      adminCode?: string;
       responsibleUseAccepted?: boolean;
     }>(request);
+
+    if (await gateRateLimited(runtime.kv, request, 'bootstrap', 'admin')) {
+      return errorResponse(
+        'Muitas tentativas de acesso. Aguarde alguns minutos e tente de novo.',
+        429,
+        'RATE_LIMITED'
+      );
+    }
+    if (!body?.adminCode || body.adminCode.trim() !== envPasscode) {
+      return errorResponse('Código de administrador inválido.', 403, 'ADMIN_CODE_INVALID');
+    }
 
     if (!body?.responsibleUseAccepted) {
       return errorResponse('É obrigatório aceitar os termos de uso responsável da voz.', 400);

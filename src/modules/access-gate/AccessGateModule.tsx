@@ -23,7 +23,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
   // (e-mail + senha). Convite é a 2ª aba, consulta a 3ª.
   const [tab, setTab] = useState<GateTab>('login');
   const [bootstrapRequired, setBootstrapRequired] = useState(false);
-  const [bootstrapMode, setBootstrapMode] = useState<'open' | 'passcode' | 'done'>('done');
+  const [bootstrapMode, setBootstrapMode] = useState<'locked' | 'passcode' | 'done'>('done');
   const [statusError, setStatusError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [responsibleAccepted, setResponsibleAccepted] = useState(false);
@@ -139,6 +139,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
             name: loginName,
             email: loginEmail,
             password: loginPassword,
+            adminCode,
             responsibleUseAccepted: responsibleAccepted,
           })
         : await apiClient.login({
@@ -276,7 +277,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
           >
             {(
               [
-                ['login', bootstrapRequired ? 'Criar conta admin' : 'Entrar'],
+                ['login', 'Entrar'],
                 ['invite', 'Convite / Licença'],
                 ['consult', 'Sob consulta'],
               ] as const
@@ -442,7 +443,12 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               {bootstrapRequired && (
                 <div className="rounded-md border border-[#203830] bg-[#0D1916] px-3.5 py-2.5 text-xs text-[#B4E8D7]">
-                  Primeiro acesso do ambiente: defina as credenciais iniciais do administrador (armazenadas com hash PBKDF2 no servidor).
+                  Primeiro acesso do dono: crie a conta administradora com o código de administrador definido no servidor. Não existe cadastro público de admin.
+                </div>
+              )}
+              {bootstrapMode === 'locked' && (
+                <div className="rounded-md border border-[#203830] bg-[#0D1916] px-3.5 py-2.5 text-xs text-[#B4E8D7]">
+                  Acesso somente para contas existentes. Administrador é criado apenas pelo dono do sistema ou por convite de um administrador.
                 </div>
               )}
 
@@ -524,7 +530,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                 </div>
               )}
 
-              {!bootstrapRequired && bootstrapMode === 'passcode' && (
+              {bootstrapMode === 'passcode' && (
                 <div className="space-y-1.5">
                   <label htmlFor="gate-admin-code" className="block text-xs font-medium text-[#B8C2D1]">
                     Código de administrador (primeiro acesso)
@@ -532,6 +538,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                   <input
                     id="gate-admin-code"
                     type="password"
+                    required={bootstrapRequired}
                     autoComplete="off"
                     value={adminCode}
                     onChange={(e) => setAdminCode(e.target.value)}
@@ -539,7 +546,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                     className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
                   />
                   <p className="text-[11px] text-[#6E7C91]">
-                    Este ambiente ainda não tem conta administradora: entre com seu e-mail e o código de administrador configurado no servidor.
+                    Código definido pelo dono fora do código (secret do servidor). Sem ele, ninguém cria conta administradora.
                   </p>
                 </div>
               )}
