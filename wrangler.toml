@@ -1,0 +1,63 @@
+# ==============================================================================
+# KONIG Voice — Bravo Labs
+# Configuração oficial Cloudflare Pages + Functions / Workers
+# ==============================================================================
+# Referência de bindings:
+#   DB               -> Cloudflare D1 (SQLite gerenciado na borda)
+#   AUDIO_BUCKET     -> Cloudflare R2 (armazenamento de amostras, áudios e exports)
+#   SESSION_KV       -> Cloudflare KV (sessões Bearer, config dinâmica e rate limits)
+#   VOICE_JOBS_QUEUE -> Cloudflare Queues (fila assíncrona de jobs de voz)
+#
+# Segredos obrigatórios em produção (NUNCA versionar neste arquivo):
+#   wrangler secret put SESSION_SECRET
+#   wrangler secret put R2_SIGNING_SECRET
+#   wrangler secret put CHATTERBOX_API_KEY
+#   wrangler secret put ADMIN_BOOTSTRAP_PASSCODE
+# ==============================================================================
+
+name = "konig-voice"
+compatibility_date = "2026-01-15"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = "dist"
+
+[vars]
+APP_ENV = "production"
+GATE_AUTH_PROVIDER = "local_d1_kv"
+CHATTERBOX_API_URL = ""
+CHATTERBOX_TIMEOUT_MS = "30000"
+R2_SIGNED_URL_TTL_SECONDS = "900"
+
+# Banco relacional Cloudflare D1
+# Crie com: wrangler d1 create konig-voice-db
+# Aplique migrations com: wrangler d1 migrations apply konig-voice-db --remote
+[[d1_databases]]
+binding = "DB"
+database_name = "konig-voice-db"
+database_id = "SUBSTITUIR_PELO_DATABASE_ID_DO_D1"
+migrations_dir = "migrations"
+
+# Armazenamento de objetos Cloudflare R2 (áudios, amostras de clone e exportações)
+# Crie com: wrangler r2 bucket create konig-voice-audio
+[[r2_buckets]]
+binding = "AUDIO_BUCKET"
+bucket_name = "konig-voice-audio"
+
+# Armazenamento chave-valor Cloudflare KV (sessões, rate limit e flags do Gate)
+# Crie com: wrangler kv namespace create SESSION_KV
+[[kv_namespaces]]
+binding = "SESSION_KV"
+id = "SUBSTITUIR_PELO_KV_NAMESPACE_ID"
+
+# Fila assíncrona Cloudflare Queues (produtor no Pages Function / API)
+# Crie com: wrangler queues create konig-voice-jobs
+[[queues.producers]]
+binding = "VOICE_JOBS_QUEUE"
+queue = "konig-voice-jobs"
+
+# Consumidor da fila (deploy complementar via worker/queue-consumer.ts)
+# [[queues.consumers]]
+# queue = "konig-voice-jobs"
+# max_batch_size = 5
+# max_batch_timeout = 10
+# max_retries = 3
+# dead_letter_queue = "konig-voice-jobs-dlq"

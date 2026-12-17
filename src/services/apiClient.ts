@@ -1,0 +1,283 @@
+import type {
+  AuthSessionResponse,
+  CreditLedgerEntry,
+  CreditSummary,
+  DashboardSummary,
+  JobPriority,
+  ModuleId,
+  SignedUploadTicket,
+  StudioJob,
+  StudioProject,
+  TranscriptionRecord,
+  TranscriptionSegment,
+  VoiceConsentRecord,
+  VoiceEngine,
+  VoiceProfile,
+} from '../../shared/types';
+import type { JobAction } from '../../shared/studioLogic';
+
+/**
+ * KONIG Voice — Bravo Labs
+ * Cliente HTTP tipado para a API em Cloudflare Pages Functions (`/api/*`).
+ * O token Bearer é mantido exclusivamente em memória (nunca em localStorage/sessionStorage).
+ */
+
+let memoryBearerToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  memoryBearerToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return memoryBearerToken;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function requestJson<T>(
+  path: string,
+  options: { method?: string; body?: unknown; auth?: boolean } = {}
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (options.auth !== false && memoryBearerToken) {
+    headers.Authorization = `Bearer ${memoryBearerToken}`;
+  }
+
+  const response = await fetch(path, {
+    method: options.method || 'GET',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new ApiError(
+      (data as { error?: string }).error || `Erro HTTP ${response.status}`,
+      response.status,
+      (data as { code?: string }).code
+    );
+  }
+  return data as T;
+}
+
+export const apiClient = {
+  getGateStatus() {
+    return requestJson<{
+      bootstrapRequired: boolean;
+      gateProvider: string;
+      runtimeMode: string;
+      chatterboxConfigured: boolean;
+      demoInviteHint: string;
+    }>('/api/gate/status', { auth: false });
+  },
+
+  bootstrapAdmin(payload: {
+    name: string;
+    email: string;
+    password: string;
+    responsibleUseAccepted: boolean;
+  }) {
+    return requestJson<AuthSessionResponse>('/api/gate/bootstrap-admin', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    });
+  },
+
+  login(payload: { email: string; password: string; responsibleUseAccepted: boolean }) {
+    return requestJson<AuthSessionResponse>('/api/gate/login', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    });
+  },
+
+  redeemInvite(payload: {
+    code: string;
+    name: string;
+    email: string;
+    responsibleUseAccepted: boolean;
+  }) {
+    return requestJson<AuthSessionResponse & { inviteLabel?: string }>('/api/gate/invite', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    });
+  },
+
+  enterDemo(responsibleUseAccepted = true) {
+    return requestJson<AuthSessionResponse>('/api/gate/demo', {
+      method: 'POST',
+      body: { responsibleUseAccepted },
+      auth: false,
+    });
+  },
+
+  submitAccessRequest(payload: {
+    name: string;
+    email: string;
+    organization: string;
+    useCase: string;
+    responsibleUseAccepted: boolean;
+  }) {
+    return requestJson<{ message: string }>('/api/gate/access-request', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    });
+  },
+
+  logout() {
+    return requestJson<{ loggedOut: boolean }>('/api/gate/logout', { method: 'POST' });
+  },
+
+  getDashboard() {
+    return requestJson<DashboardSummary>('/api/dashboard');
+  },
+
+  getVoices() {
+    return requestJson<{ voices: VoiceProfile[] }>('/api/voices');
+  },
+
+  createVoice(payload: {
+    name: string;
+    origin: 'galeria' | 'clone' | 'design';
+    language: string;
+    accent: string;
+    gender: 'feminina' | 'masculina' | 'neutra';
+    ageGroup: 'jovem' | 'adulta' | 'madura';
+    useCase: string;
+    licenseType: 'pessoal' | 'comercial';
+    description: string;
+    parameters: VoiceProfile['parameters'];
+    consentId?: string | null;
+    r2SampleKey?: string | null;
+  }) {
+    return requestJson<{ voice: VoiceProfile }>('/api/voices', { method: 'POST', body: payload });
+  },
+
+  toggleVoiceFavorite(voiceId: string) {
+    return requestJson<{ voice: VoiceProfile }>(`/api/voices/${voiceId}/favorite`, {
+      method: 'PATCH',
+    });
+  },
+
+  getConsents() {
+    return requestJson<{ consents: VoiceConsentRecord[] }>('/api/consents');
+  },
+
+  createConsent(payload: {
+    voiceOwnerName: string;
+    authorizationType: 'propria' | 'terceiro_autorizado';
+    documentReference: string;
+    accepted: boolean;
+    sampleAssetId?: string | null;
+  }) {
+    return requestJson<{ consent: VoiceConsentRecord }>('/api/consents', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  getProjects() {
+    return requestJson<{ projects: StudioProject[] }>('/api/projects');
+  },
+
+  createProject(payload: {
+    module: ModuleId;
+    title: string;
+    description: string;
+    priority?: JobPriority;
+    payload?: Record<string, unknown>;
+  }) {
+    return requestJson<{ project: StudioProject }>('/api/projects', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  getJobs() {
+    return requestJson<{
+      jobs: StudioJob[];
+      credits: CreditSummary;
+      chatterboxConfigured: boolean;
+    }>('/api/jobs');
+  },
+
+  createJob(payload: {
+    module: ModuleId;
+    title: string;
+    engineId: string;
+    priority?: JobPriority;
+    projectId?: string | null;
+    estimatedCredits?: number;
+    payload?: Record<string, unknown>;
+  }) {
+    return requestJson<{ job: StudioJob; credits: CreditSummary }>('/api/jobs', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  actOnJob(jobId: string, action: JobAction) {
+    return requestJson<{ job: StudioJob; credits: CreditSummary }>(`/api/jobs/${jobId}/action`, {
+      method: 'POST',
+      body: { action },
+    });
+  },
+
+  getTranscriptions() {
+    return requestJson<{ transcriptions: TranscriptionRecord[] }>('/api/transcriptions');
+  },
+
+  updateTranscription(id: string, segments: TranscriptionSegment[]) {
+    return requestJson<{ transcription: TranscriptionRecord }>(`/api/transcriptions/${id}`, {
+      method: 'PATCH',
+      body: { segments },
+    });
+  },
+
+  getEngines() {
+    return requestJson<{ engines: VoiceEngine[]; credits: CreditSummary }>('/api/engines');
+  },
+
+  getCreditLedger() {
+    return requestJson<{ credits: CreditSummary; ledger: CreditLedgerEntry[] }>(
+      '/api/credits/ledger'
+    );
+  },
+
+  async uploadAudioToR2(file: File, moduleOrigin: string): Promise<SignedUploadTicket> {
+    const ticket = await requestJson<SignedUploadTicket>('/api/storage/upload-url', {
+      method: 'POST',
+      body: {
+        fileName: file.name,
+        mimeType: file.type || 'audio/wav',
+        sizeBytes: file.size || 1024,
+        moduleOrigin,
+      },
+    });
+
+    const putRes = await fetch(ticket.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'audio/wav' },
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new ApiError('Falha ao enviar arquivo pela URL assinada do Cloudflare R2.', putRes.status);
+    }
+    return ticket;
+  },
+};
