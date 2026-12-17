@@ -9,7 +9,7 @@ import type {
   StudioUser,
   VoiceProfile,
 } from '../shared/types';
-import { apiClient, setAuthToken } from './services/apiClient';
+import { apiClient, getAuthToken, setAuthToken } from './services/apiClient';
 import { StudioLayout } from './components/layout/StudioLayout';
 import { ToastStack, type ToastItem } from './components/common/ToastStack';
 import { WhatsAppFab } from './components/common/WhatsAppFab';
@@ -100,6 +100,23 @@ export default function App() {
     },
     []
   );
+
+  // Restaura a sessão ao recarregar a página (token em sessionStorage,
+  // validado no servidor via GET /api/gate/me; expirado volta pro Gate).
+  useEffect(() => {
+    if (user || !getAuthToken()) return;
+    apiClient
+      .getMe()
+      .then((me) => {
+        setUser(me.user);
+        setCredits(me.credits);
+        setActiveModule('dashboard');
+      })
+      .catch(() => {
+        setAuthToken(null);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Suporte opcional a ?autostart=1 para pular o Gate em testes automatizados
   useEffect(() => {

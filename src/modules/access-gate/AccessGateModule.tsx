@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
 import type { AuthSessionResponse } from '../../../shared/types';
 import { apiClient } from '../../services/apiClient';
 import { BrandWordmark } from '../../components/common/BrandWordmark';
@@ -19,21 +19,30 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
   onReturnToStudio,
   onNotify,
 }) => {
-  const [tab, setTab] = useState<GateTab>('invite');
+  // Login humano primeiro: quem já tem conta cai direto em Entrar
+  // (e-mail + senha). Convite é a 2ª aba, consulta a 3ª.
+  const [tab, setTab] = useState<GateTab>('login');
   const [bootstrapRequired, setBootstrapRequired] = useState(false);
+  const [bootstrapMode, setBootstrapMode] = useState<'open' | 'passcode' | 'done'>('done');
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const [responsibleAccepted, setResponsibleAccepted] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Invite form
+  // Invite form (convite cria conta: nome, e-mail e senha própria)
   const [inviteCode, setInviteCode] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
+  const [invitePassword, setInvitePassword] = useState('');
+  const [invitePasswordConfirm, setInvitePasswordConfirm] = useState('');
 
   // Login / Admin bootstrap form
   const [loginName, setLoginName] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [loginPasswordConfirm, setLoginPasswordConfirm] = useState('');
+  const [adminCode, setAdminCode] = useState('');
 
   // Access on request form (no invented prices)
   const [reqName, setReqName] = useState('');
@@ -42,14 +51,23 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
   const [reqUseCase, setReqUseCase] = useState('');
   const [reqSubmitted, setReqSubmitted] = useState(false);
 
-  useEffect(() => {
+  const loadGateStatus = () => {
+    setStatusError(null);
     apiClient
       .getGateStatus()
-      .then((s) => setBootstrapRequired(s.bootstrapRequired))
+      .then((s) => {
+        setBootstrapRequired(s.bootstrapRequired);
+        setBootstrapMode(s.bootstrapMode);
+      })
       .catch(() => {
-        // fallback silencioso
+        // Erro visível, nunca fingir que já existe conta.
+        setStatusError(
+          'Não foi possível verificar o estado do acesso agora. Confira a conexão e tente de novo.'
+        );
       });
-  }, []);
+  };
+
+  useEffect(loadGateStatus, []);
 
   const handleQuickDemo = async () => {
     setFormError(null);
@@ -76,12 +94,21 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
       setFormError('É obrigatório confirmar o aceite de uso responsável da voz antes de continuar.');
       return;
     }
+    if (invitePassword.length < 8) {
+      setFormError('Crie uma senha com pelo menos 8 caracteres — é com ela que você entra depois.');
+      return;
+    }
+    if (invitePassword !== invitePasswordConfirm) {
+      setFormError('As senhas não conferem. Digite a mesma senha nos dois campos.');
+      return;
+    }
     setSubmitting(true);
     try {
       const session = await apiClient.redeemInvite({
         code: inviteCode,
-        name: inviteName || 'Operador Licenciado',
-        email: inviteEmail || 'operador@example.com',
+        name: inviteName,
+        email: inviteEmail,
+        password: invitePassword,
         responsibleUseAccepted: responsibleAccepted,
       });
       onAuthenticated(session);
@@ -96,8 +123,13 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    if (!responsibleAccepted) {
-      setFormError('Confirme o aceite de uso responsável da voz para acessar o estúdio.');
+    // Aceite cobrado na criação da conta; entrar de novo não trava no checkbox.
+    if (bootstrapRequired && !responsibleAccepted) {
+      setFormError('Confirme o aceite de uso responsável da voz para criar a conta administradora.');
+      return;
+    }
+    if (bootstrapRequired && loginPassword !== loginPasswordConfirm) {
+      setFormError('As senhas não conferem. Digite a mesma senha nos dois campos.');
       return;
     }
     setSubmitting(true);
@@ -112,7 +144,8 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
         : await apiClient.login({
             email: loginEmail,
             password: loginPassword,
-            responsibleUseAccepted: responsibleAccepted,
+            adminCode: adminCode || undefined,
+            responsibleUseAccepted: true,
           });
       setBootstrapRequired(false);
       onAuthenticated(session);
@@ -165,7 +198,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
           </button>
         ) : (
           <span className="text-xs text-[#8C99AD] whitespace-nowrap">
-            Acesso por convite ou sob consulta
+            Entre com sua conta ou ative um convite
           </span>
         )}
       </header>
@@ -232,7 +265,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
               <KeyRound className="w-4 h-4 text-[#16E2A8]" />
               <h2 className="text-lg font-semibold text-[#EDF1F7]">Gate de acesso</h2>
             </div>
-            <span className="text-xs text-[#8C99AD]">Convite · Conta · Consulta</span>
+            <span className="text-xs text-[#8C99AD]">Conta · Convite · Consulta</span>
           </div>
 
           {/* Segmented Tabs */}
@@ -243,8 +276,8 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
           >
             {(
               [
+                ['login', bootstrapRequired ? 'Criar conta admin' : 'Entrar'],
                 ['invite', 'Convite / Licença'],
-                ['login', bootstrapRequired ? 'Criar Admin' : 'Entrar'],
                 ['consult', 'Sob consulta'],
               ] as const
             ).map(([key, label]) => (
@@ -267,6 +300,22 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
               </button>
             ))}
           </div>
+
+          {statusError && (
+            <div
+              role="alert"
+              className="rounded-md border border-[#7F5A2A] bg-[#1E1711] px-3.5 py-2.5 text-xs text-[#F2D3A6] flex items-center justify-between gap-3"
+            >
+              <span>{statusError}</span>
+              <button
+                type="button"
+                onClick={loadGateStatus}
+                className="font-semibold text-[#16E2A8] hover:text-[#2FF0B8] cursor-pointer whitespace-nowrap"
+              >
+                Tentar de novo
+              </button>
+            </div>
+          )}
 
           {formError && (
             <div
@@ -305,6 +354,8 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                   <input
                     id="gate-invite-name"
                     type="text"
+                    required
+                    autoComplete="name"
                     value={inviteName}
                     onChange={(e) => setInviteName(e.target.value)}
                     placeholder="Nome do operador"
@@ -313,11 +364,13 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="gate-invite-email" className="block text-xs font-medium text-[#B8C2D1]">
-                    E-mail profissional
+                    E-mail (será seu login)
                   </label>
                   <input
                     id="gate-invite-email"
                     type="email"
+                    required
+                    autoComplete="email"
                     value={inviteEmail}
                     onChange={(e) => setInviteEmail(e.target.value)}
                     placeholder="voce@empresa.com"
@@ -325,6 +378,42 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                   />
                 </div>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="gate-invite-password" className="block text-xs font-medium text-[#B8C2D1]">
+                    Crie sua senha (mín. 8)
+                  </label>
+                  <input
+                    id="gate-invite-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    value={invitePassword}
+                    onChange={(e) => setInvitePassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="gate-invite-password-confirm" className="block text-xs font-medium text-[#B8C2D1]">
+                    Repita a senha
+                  </label>
+                  <input
+                    id="gate-invite-password-confirm"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    value={invitePasswordConfirm}
+                    onChange={(e) => setInvitePasswordConfirm(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-[#6E7C91]">
+                O convite cria sua conta: depois você entra na aba Entrar com esse e-mail e essa senha.
+              </p>
 
               <label className="flex items-start gap-3 text-xs text-[#B8C2D1] cursor-pointer pt-1">
                 <input
@@ -366,6 +455,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                     id="gate-login-name"
                     type="text"
                     required
+                    autoComplete="name"
                     value={loginName}
                     onChange={(e) => setLoginName(e.target.value)}
                     placeholder="Ex.: Coordenação Bravo Labs"
@@ -382,6 +472,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                   id="gate-login-email"
                   type="email"
                   required
+                  autoComplete="email"
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
                   placeholder="operador@example.com"
@@ -393,28 +484,83 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
                 <label htmlFor="gate-login-password" className="block text-xs font-medium text-[#B8C2D1]">
                   Senha {bootstrapRequired ? '(mínimo 8 caracteres)' : ''}
                 </label>
-                <input
-                  id="gate-login-password"
-                  type="password"
-                  required
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
-                />
+                <div className="relative">
+                  <input
+                    id="gate-login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required={!adminCode}
+                    autoComplete={bootstrapRequired ? 'new-password' : 'current-password'}
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-10 px-3 pr-10 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8C99AD] hover:text-[#EDF1F7] cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
-              <label className="flex items-start gap-3 text-xs text-[#B8C2D1] cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={responsibleAccepted}
-                  onChange={(e) => setResponsibleAccepted(e.target.checked)}
-                  className="h-4 w-4 mt-0.5 accent-[#16E2A8]"
-                />
-                <span>
-                  Confirmo o cumprimento das diretrizes de consentimento e uso responsável da voz da Bravo Labs.
-                </span>
-              </label>
+              {bootstrapRequired && (
+                <div className="space-y-1.5">
+                  <label htmlFor="gate-login-password-confirm" className="block text-xs font-medium text-[#B8C2D1]">
+                    Repita a senha
+                  </label>
+                  <input
+                    id="gate-login-password-confirm"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    value={loginPasswordConfirm}
+                    onChange={(e) => setLoginPasswordConfirm(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
+                  />
+                </div>
+              )}
+
+              {!bootstrapRequired && bootstrapMode === 'passcode' && (
+                <div className="space-y-1.5">
+                  <label htmlFor="gate-admin-code" className="block text-xs font-medium text-[#B8C2D1]">
+                    Código de administrador (primeiro acesso)
+                  </label>
+                  <input
+                    id="gate-admin-code"
+                    type="password"
+                    autoComplete="off"
+                    value={adminCode}
+                    onChange={(e) => setAdminCode(e.target.value)}
+                    placeholder="Código definido no servidor"
+                    className="w-full h-10 px-3 rounded-md border border-[#253142] bg-[#090B0E] text-sm text-[#EDF1F7]"
+                  />
+                  <p className="text-[11px] text-[#6E7C91]">
+                    Este ambiente ainda não tem conta administradora: entre com seu e-mail e o código de administrador configurado no servidor.
+                  </p>
+                </div>
+              )}
+
+              {bootstrapRequired ? (
+                <label className="flex items-start gap-3 text-xs text-[#B8C2D1] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={responsibleAccepted}
+                    onChange={(e) => setResponsibleAccepted(e.target.checked)}
+                    className="h-4 w-4 mt-0.5 accent-[#16E2A8]"
+                  />
+                  <span>
+                    Confirmo o cumprimento das diretrizes de consentimento e uso responsável da voz da Bravo Labs.
+                  </span>
+                </label>
+              ) : (
+                <p className="text-[11px] text-[#6E7C91] pt-1">
+                  Ao entrar, você confirma as diretrizes de consentimento e uso responsável da voz da Bravo Labs.
+                </p>
+              )}
 
               <button
                 type="submit"
@@ -516,7 +662,7 @@ export const AccessGateModule: React.FC<AccessGateModuleProps> = ({
           <div className="pt-3 border-t border-[#202937] flex items-center gap-2 text-[11px] text-[#6E7C91]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#16E2A8] shrink-0" />
             <span>
-              Sessões verificadas em Cloudflare KV com token Bearer em memória e papéis admin, operador e cliente.
+              Sessões verificadas em Cloudflare KV (12h), token guardado só nesta aba e papéis admin, operador e cliente.
             </span>
           </div>
         </section>

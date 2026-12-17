@@ -19,13 +19,31 @@ import type { JobAction } from '../../shared/studioLogic';
 /**
  * KONIG Voice — Bravo Labs
  * Cliente HTTP tipado para a API em Cloudflare Pages Functions (`/api/*`).
- * O token Bearer é mantido exclusivamente em memória (nunca em localStorage/sessionStorage).
+ * Token Bearer em memória + sessionStorage (some ao fechar a aba; sessão no
+ * servidor expira em 12h no KV). Recarregar a página não desloga mais.
  */
 
-let memoryBearerToken: string | null = null;
+const SESSION_STORAGE_KEY = 'konig-voice-session-token';
+
+let memoryBearerToken: string | null = (() => {
+  try {
+    return window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+})();
 
 export function setAuthToken(token: string | null): void {
   memoryBearerToken = token;
+  try {
+    if (token) {
+      window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // sessionStorage indisponível: sessão segue só em memória.
+  }
 }
 
 export function getAuthToken(): string | null {
@@ -76,6 +94,7 @@ export const apiClient = {
   getGateStatus() {
     return requestJson<{
       bootstrapRequired: boolean;
+      bootstrapMode: 'open' | 'passcode' | 'done';
       gateProvider: string;
       runtimeMode: string;
       chatterboxConfigured: boolean;
@@ -95,7 +114,12 @@ export const apiClient = {
     });
   },
 
-  login(payload: { email: string; password: string; responsibleUseAccepted: boolean }) {
+  login(payload: {
+    email: string;
+    password: string;
+    adminCode?: string;
+    responsibleUseAccepted: boolean;
+  }) {
     return requestJson<AuthSessionResponse>('/api/gate/login', {
       method: 'POST',
       body: payload,
@@ -107,6 +131,7 @@ export const apiClient = {
     code: string;
     name: string;
     email: string;
+    password: string;
     responsibleUseAccepted: boolean;
   }) {
     return requestJson<AuthSessionResponse & { inviteLabel?: string }>('/api/gate/invite', {
@@ -136,6 +161,14 @@ export const apiClient = {
       body: payload,
       auth: false,
     });
+  },
+
+  getMe() {
+    return requestJson<{
+      user: AuthSessionResponse['user'];
+      credits: CreditSummary;
+      expiresAt: string;
+    }>('/api/gate/me');
   },
 
   logout() {

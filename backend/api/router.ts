@@ -118,6 +118,31 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${hex}`;
 }
 
+// Rate-limit simples no KV (Sova/ASVS): máx. 10 tentativas de acesso por
+// IP+e-mail a cada 15 min. Sem segredo novo; usa o SESSION_KV existente.
+const GATE_RATE_LIMIT_MAX = 10;
+const GATE_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
+
+async function gateRateLimited(
+  kv: CF_KVNamespace,
+  request: Request,
+  scope: string,
+  identity: string
+): Promise<boolean> {
+  const ip = request.headers.get('cf-connecting-ip') || 'preview';
+  const key = `ratelimit:gate:${scope}:${ip}:${identity.toLowerCase()}`;
+  try {
+    const current = Number((await kv.get(key)) || '0');
+    if (current >= GATE_RATE_LIMIT_MAX) return true;
+    await kv.put(key, String(current + 1), {
+      expirationTtl: GATE_RATE_LIMIT_WINDOW_SECONDS,
+    });
+  } catch {
+    // KV indisponível não pode trancar o login humano; segue sem limitar.
+  }
+  return false;
+}
+
 export async function handleApiRequest(
   request: Request,
   env: CloudflareEnv,
@@ -149,6 +174,10 @@ export async function handleApiRequest(
     const envPasscodeConfigured = Boolean(env.ADMIN_BOOTSTRAP_PASSCODE?.trim());
     return jsonResponse({
       bootstrapRequired: adminCount === 0 && !envPasscodeConfigured,
+      // 'open' = criar admin na 1ª vez; 'passcode' = código de administrador
+      // definido via secret; 'done' = já existe conta, é só entrar.
+      bootstrapMode:
+        adminCount > 0 ? 'done' : envPasscodeConfigured ? 'passcode' : 'open',
       gateProvider: env.GATE_AUTH_PROVIDER || 'local_d1_kv',
       runtimeMode: runtime.mode,
       chatterboxConfigured,
@@ -224,6 +253,7 @@ export async function handleApiRequest(
     const body = await readJsonBody<{
       email?: string;
       password?: string;
+      adminCode?: string;
       responsibleUseAccepted?: boolean;
     }>(request);
 
@@ -232,12 +262,23 @@ export async function handleApiRequest(
     }
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
-    if (!email || !password) {
+    const adminCode = String(body.adminCode || '').trim();
+    if (!email || (!password && !adminCode)) {
       return errorResponse('Informe e-mail e senha cadastrados.', 400);
     }
+    if (await gateRateLimited(runtime.kv, request, 'login', email)) {
+      return errorResponse(
+        'Muitas tentativas de acesso. Aguarde alguns minutos e tente de novo.',
+        429,
+        'RATE_LIMITED'
+      );
+    }
 
+    // Código de administrador: campo claro na tela, valor só via secret
+    // (wrangler secret put ADMIN_BOOTSTRAP_PASSCODE). Compat: aceitar o
+    // código também no campo senha, como antes do upgrade.
     const envPasscode = env.ADMIN_BOOTSTRAP_PASSCODE?.trim();
-    if (envPasscode && password === envPasscode) {
+    if (envPasscode && (adminCode === envPasscode || password === envPasscode)) {
       const user: StudioUser = {
         id: 'usr_env_admin',
         email,
@@ -282,6 +323,7 @@ export async function handleApiRequest(
       code?: string;
       name?: string;
       email?: string;
+      password?: string;
       responsibleUseAccepted?: boolean;
     }>(request);
 
@@ -289,11 +331,34 @@ export async function handleApiRequest(
       return errorResponse('O aceite de uso responsável da voz é obrigatório para ativar o convite.', 400);
     }
     const code = String(body.code || '').trim().toUpperCase();
-    const name = String(body.name || '').trim() || 'Operador Convidado';
-    const email = String(body.email || '').trim().toLowerCase() || `convidado.${Date.now()}@example.com`;
+    const name = String(body.name || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
 
     if (!code) {
       return errorResponse('Informe um código de convite ou licença válido.', 400);
+    }
+    // Convite cria conta de verdade: depois a pessoa entra com e-mail+senha.
+    if (name.length < 2 || !email.includes('@') || password.length < 8) {
+      return errorResponse(
+        'Informe nome, e-mail válido e crie uma senha com pelo menos 8 caracteres.',
+        400
+      );
+    }
+    if (await gateRateLimited(runtime.kv, request, 'invite', email)) {
+      return errorResponse(
+        'Muitas tentativas de acesso. Aguarde alguns minutos e tente de novo.',
+        429,
+        'RATE_LIMITED'
+      );
+    }
+    const existingInviteUser = await runtime.repo.findUserByEmail(email);
+    if (existingInviteUser) {
+      return errorResponse(
+        'Já existe uma conta com esse e-mail. Use a aba Entrar com sua senha.',
+        409,
+        'ACCOUNT_EXISTS'
+      );
     }
 
     const invite = await runtime.repo.findInviteByCode(code);
@@ -304,9 +369,22 @@ export async function handleApiRequest(
       return errorResponse('Este código de convite expirou.', 410, 'INVITE_EXPIRED');
     }
 
+    const inviteUserId = makeId('usr');
+    await runtime.repo.createUser({
+      id: inviteUserId,
+      email,
+      name,
+      passwordHash: await hashPassword(password),
+      role: invite.grantedRole,
+      workspaceId: DEMO_WORKSPACE_ID,
+      workspaceName: `Workspace ${invite.label}`,
+      licenseType: invite.licenseType,
+      status: 'active',
+      createdAt: new Date().toISOString(),
+    });
     await runtime.repo.incrementInviteUsage(invite.id);
     const user: StudioUser = {
-      id: makeId('usr_inv'),
+      id: inviteUserId,
       email,
       name,
       role: invite.grantedRole,
