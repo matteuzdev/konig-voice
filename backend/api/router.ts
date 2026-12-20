@@ -3,7 +3,7 @@ import {
   computeJobActionResult,
   validateAudioUploadMeta,
   type JobAction,
-} from '../../shared/studioLogic';
+} from '../../shared/studioLogic.ts';
 import type {
   AuthSessionResponse,
   DashboardSummary,
