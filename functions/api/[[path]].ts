@@ -17,6 +17,18 @@ interface PagesFunctionContext {
 }
 
 export async function onRequest(context: PagesFunctionContext): Promise<Response> {
-  const runtime = createCloudflareRuntimeContext(context.env);
-  return handleApiRequest(context.request, context.env, runtime);
+  try {
+    const runtime = createCloudflareRuntimeContext(context.env);
+    return await handleApiRequest(context.request, context.env, runtime);
+  } catch (err) {
+    // Nunca devolver 1101 cru: erro vira JSON legível (sem segredo/stack).
+    console.error('konig-voice api error', err instanceof Error ? err.message : String(err));
+    return new Response(
+      JSON.stringify({
+        error: 'Erro interno da API. Tente de novo; se persistir, avise o superadmin.',
+        code: 'INTERNAL_ERROR',
+      }),
+      { status: 500, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }
+    );
+  }
 }

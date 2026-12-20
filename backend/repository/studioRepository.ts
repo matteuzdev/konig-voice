@@ -372,6 +372,34 @@ export function createMemoryStudioRepository(): StudioRepository {
 /**
  * Implementação nativa para Cloudflare D1 (SQLite na borda) usando prepared statements parametrizados.
  */
+
+// Schema idempotente: se as migrations D1 ainda não foram aplicadas no
+// banco de produção, login/bootstrap caía com "no such table" (500).
+// CREATE IF NOT EXISTS não altera banco já migrado.
+const D1_SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('superadmin','admin','operador','cliente')), status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, license_type TEXT NOT NULL DEFAULT 'comercial', status TEXT NOT NULL DEFAULT 'active', monthly_credit_limit INTEGER NOT NULL DEFAULT 10000, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS workspace_members (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL, joined_at TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS invite_licenses (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, label TEXT NOT NULL, license_type TEXT NOT NULL DEFAULT 'comercial', granted_role TEXT NOT NULL CHECK (granted_role IN ('admin','operador','cliente')), credit_grant INTEGER NOT NULL DEFAULT 5000, max_uses INTEGER NOT NULL DEFAULT 1, used_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active', expires_at TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS access_requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, organization TEXT NOT NULL, use_case TEXT NOT NULL, responsible_use_accepted INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'received', created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS audit_log (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, actor_email TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS credit_ledger (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT, job_id TEXT, entry_type TEXT NOT NULL, amount INTEGER NOT NULL, balance_after INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS engines (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, category TEXT NOT NULL, license_model TEXT NOT NULL, license_scope TEXT NOT NULL, adapter_type TEXT NOT NULL, capabilities_json TEXT NOT NULL, credit_cost_per_unit INTEGER NOT NULL DEFAULT 10, unit_label TEXT NOT NULL DEFAULT 'minuto', status TEXT NOT NULL, notes TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS voices (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL, origin TEXT NOT NULL, language TEXT NOT NULL, accent TEXT NOT NULL, gender TEXT NOT NULL, age_group TEXT NOT NULL, use_case TEXT NOT NULL, license_type TEXT NOT NULL, engine_id TEXT NOT NULL, description TEXT NOT NULL, parameters_json TEXT NOT NULL, waveform_json TEXT NOT NULL, sample_duration_sec REAL NOT NULL DEFAULT 8.4, is_favorite INTEGER NOT NULL DEFAULT 0, consent_id TEXT, r2_sample_key TEXT, is_demo INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, module TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'normal', payload_json TEXT NOT NULL, is_demo INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS transcriptions (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT, title TEXT NOT NULL, language TEXT NOT NULL, duration_seconds REAL NOT NULL DEFAULT 0, segments_json TEXT NOT NULL, status TEXT NOT NULL, is_demo INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, project_id TEXT, module TEXT NOT NULL, title TEXT NOT NULL, engine_id TEXT NOT NULL, status TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'normal', progress INTEGER NOT NULL DEFAULT 0, credits_reserved INTEGER NOT NULL DEFAULT 0, payload_json TEXT NOT NULL, status_message TEXT NOT NULL, is_demo INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS voice_consents (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, voice_owner_name TEXT NOT NULL, authorization_type TEXT NOT NULL, document_reference TEXT, consent_text_version TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 1, sample_asset_id TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS audio_assets (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, r2_key TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, duration_seconds REAL NOT NULL DEFAULT 0, sample_rate_hz INTEGER NOT NULL DEFAULT 48000, module_origin TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL)`,
+];
+let d1SchemaReady: Promise<void> | null = null;
+function ensureD1Schema(db: CF_D1Database): Promise<void> {
+  d1SchemaReady ??= (async () => {
+    for (const stmt of D1_SCHEMA_STATEMENTS) await db.prepare(stmt).run();
+  })().catch((err) => { d1SchemaReady = null; throw err; });
+  return d1SchemaReady;
+}
+
 export function createD1StudioRepository(db: CF_D1Database): StudioRepository {
   return {
     mode: 'cloudflare_d1',
@@ -384,6 +412,7 @@ export function createD1StudioRepository(db: CF_D1Database): StudioRepository {
     },
 
     async countSuperadmins() {
+      await ensureD1Schema(db);
       const row = await db
         .prepare("SELECT COUNT(*) as total FROM users WHERE role = 'superadmin'")
         .first<{ total: number }>();
@@ -438,6 +467,7 @@ export function createD1StudioRepository(db: CF_D1Database): StudioRepository {
     },
 
     async findUserByEmail(email) {
+      await ensureD1Schema(db);
       const row = await db
         .prepare(
           `SELECT u.id, u.email, u.name, u.password_hash, u.role, u.status, u.created_at,

@@ -68,11 +68,15 @@ export function createPreviewRuntimeContext(): RuntimeContext {
 }
 
 export function createCloudflareRuntimeContext(env: CloudflareEnv): RuntimeContext {
-  if (!env.DB || !env.SESSION_KV || !env.AUDIO_BUCKET) {
+  if (!env.DB || !env.SESSION_KV) {
     throw new Error(
-      'Bindings Cloudflare obrigatórios ausentes (DB, SESSION_KV, AUDIO_BUCKET). Verifique wrangler.toml.'
+      'Bindings Cloudflare obrigatórios ausentes (DB, SESSION_KV). Verifique wrangler.toml.'
     );
   }
+  // AUDIO_BUCKET (R2) é opcional: o build de produção remove o binding
+  // enquanto o bucket não existe. Login/auth NÃO pode cair por causa de
+  // áudio — sem R2, usa memória efêmera e só upload/download de áudio
+  // fica degradado (era a causa do HTTP 500/1101 em todo /api/*).
   const queue: CF_Queue<QueueJobMessage> = env.VOICE_JOBS_QUEUE || {
     async send() {
       // Fallback seguro quando o binding opcional de fila ainda não foi vinculado no Pages preview.
@@ -81,7 +85,7 @@ export function createCloudflareRuntimeContext(env: CloudflareEnv): RuntimeConte
   return {
     repo: createD1StudioRepository(env.DB),
     kv: env.SESSION_KV,
-    r2: env.AUDIO_BUCKET,
+    r2: env.AUDIO_BUCKET || createInMemoryR2Bucket(),
     queue,
     mode: 'cloudflare_edge',
   };
