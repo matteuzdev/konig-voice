@@ -6,13 +6,18 @@ import type { CF_R2Bucket, CloudflareEnv } from '../env';
  * de URLs assinadas HMAC-SHA256 via Web Crypto API (100% compatível com Workers).
  */
 
-const FALLBACK_DEV_SECRET_BYTES = crypto.getRandomValues(new Uint8Array(32));
+// Workers proíbe random/async/timeout no escopo global: gerar só dentro do handler.
+let fallbackDevSecretBytes: Uint8Array | null = null;
+function getFallbackDevSecretBytes(): Uint8Array {
+  fallbackDevSecretBytes ??= crypto.getRandomValues(new Uint8Array(32));
+  return fallbackDevSecretBytes;
+}
 
 async function getSigningKey(secret?: string): Promise<CryptoKey> {
   const keyBytes =
     secret && secret.trim().length >= 16
       ? new TextEncoder().encode(secret.trim())
-      : FALLBACK_DEV_SECRET_BYTES;
+      : getFallbackDevSecretBytes();
   return crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, [
     'sign',
     'verify',
